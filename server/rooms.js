@@ -1,7 +1,8 @@
 // Rooms: who is here, who sits where, and which game they are playing.
 import { randomBytes, randomInt } from 'node:crypto';
-import { BOARDS, SIZES, findBoard, defaultSheriff } from '../public/werewolf.js';
+import { BOARDS, ROLES, SIZES, findBoard, defaultSheriff } from '../public/werewolf.js';
 import { Game } from './game.js';
+import { TOGETHER, decide } from './bots.js';
 
 const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ';
 const MAX_ROOMS = 500;
@@ -27,7 +28,7 @@ export class Room {
   save() {
     return { host: this.host, size: this.size, board: this.board, settings: this.settings, seats: this.seats,
       gameSeats: this.gameSeats, game: this.game?.save() ?? null,
-      people: [...this.people.values()].map(({ token, id, name }) => ({ token, id, name })) };
+      people: [...this.people.values()].map(({ token, id, name, bot, wish }) => ({ token, id, name, bot, wish })) };
   }
 
   static restore(code, options, { people, game, ...data }) {
@@ -47,12 +48,13 @@ export class Room {
     if (!this.waiting || person.token !== this.host) return;
     this.waiting = false;
     this.game?.resume();
+    this.playBots();
   }
 
   join(token, send) {
     let person = this.people.get(token);
-    if (!person) {
-      if (this.people.size >= MAX_PEOPLE) return null;
+    if (!person || person.bot) {
+      if ([...this.people.values()].filter((p) => !p.bot).length >= MAX_PEOPLE) return null;
       token = id(18);
       person = { token, id: id(6), name: '', sends: new Set() };
       this.people.set(token, person);
@@ -84,10 +86,12 @@ export class Room {
       }
       case 'sit': {
         const i = msg.seat - 1;
-        if (!lobby || !person.name || !Number.isInteger(i) || i < 0 || i >= this.size || this.seats[i]) return;
+        if (!lobby || !person.name || !Number.isInteger(i) || i < 0 || i >= this.size) return;
+        if (this.seats[i] && !this.isBot(this.seats[i])) return;
         const old = this.seats.indexOf(person.token);
         if (old >= 0) this.seats[old] = null;
         this.seats[i] = person.token;
+        this.dropBots();
         break;
       }
       case 'stand': {
@@ -95,11 +99,13 @@ export class Room {
         if (lobby && i >= 0) this.seats[i] = null;
         break;
       }
-      case 'unseat': host(() => { if (lobby && this.seats[msg.seat - 1]) this.seats[msg.seat - 1] = null; }); break;
-      case 'setup': host(() => { if (lobby) this.setup(msg); }); break;
+      case 'unseat': host(() => { if (lobby && this.seats[msg.seat - 1]) this.seats[msg.seat - 1] = null; this.dropBots(); }); break;
+      case 'bots': host(() => { if (lobby) this.setBots(!!msg.on); }); break;
+      case 'wish': if (lobby) person.wish = Object.hasOwn(ROLES, msg.role) ? msg.role : null; break;
+      case 'setup': host(() => { if (lobby) { this.setup(msg); this.dropBots(); } }); break;
       case 'start': host(() => { if (lobby && this.seats.every(Boolean)) this.start(); }); break;
       case 'next': host(() => { if (this.game && msg.step === this.game.stepId) this.game.next(); }); break;
-      case 'lobby': host(() => { this.game?.stop(); this.game = null; this.gameSeats = null; }); break;
+      case 'lobby': host(() => { this.stop(); this.game = null; this.gameSeats = null; }); break;
       case 'act': {
         const seat = this.game && this.seatOf(person.token);
         if (!seat || !this.game.act(seat, { type: msg.type, target: msg.target, step: msg.step })) return;
@@ -126,11 +132,63 @@ export class Room {
     if ([30, 45, 60, 90].includes(nightSeconds)) this.settings.nightSeconds = nightSeconds;
   }
 
+  // ---- computer players ----
+  isBot(token) { return !!this.people.get(token)?.bot; }
+  botSeats(seats = this.game ? this.gameSeats : this.seats) {
+    return seats.flatMap((t, i) => (this.isBot(t) ? [i + 1] : []));
+  }
+
+  setBots(on) {
+    this.seats = this.seats.map((t) => {
+      if (!on) return this.isBot(t) ? null : t;
+      if (t) return t;
+      const token = id(18);
+      this.people.set(token, { token, id: id(6), name: 'Computer', bot: true, sends: new Set() });
+      return token;
+    });
+    this.dropBots();
+  }
+
+  // Forgets computer players who no longer have a seat.
+  dropBots() {
+    for (const [token, p] of this.people) if (p.bot && !this.seats.includes(token)) this.people.delete(token);
+  }
+
+  // Lets one computer player act after a natural pause. Each move broadcasts, which plans the next one.
+  playBots() {
+    const { game } = this;
+    if (!game || this.botTimer || this.waiting || this.emptySince) return;
+    const bots = this.botSeats();
+    if (!bots.length) return;
+    const people = game.players.map((p) => p.seat).filter((s) => !bots.includes(s));
+    const ready = bots.filter((s) => decide(game, s, people, randomInt));
+    if (!ready.length) return;
+    this.botTimer = setTimeout(() => {
+      this.botTimer = null;
+      if (this.game !== game || this.waiting) return;
+      for (const seat of ready) {
+        const kind = game.view(seat).prompt?.kind;
+        const move = decide(game, seat, people, randomInt);
+        if (!move) continue;
+        game.act(seat, { type: move[0], target: move[1], step: game.stepId });
+        if (!TOGETHER.includes(kind)) break;
+      }
+      this.broadcast();
+    }, randomInt(1500, 3000) * this.options.speed);
+  }
+
+  stop() {
+    clearTimeout(this.botTimer);
+    this.botTimer = null;
+    this.game?.stop();
+  }
+
   start() {
     this.gameSeats = [...this.seats];
     this.game = new Game({
       board: findBoard(this.board), settings: { ...this.settings },
       seats: this.gameSeats.map((t) => ({ name: this.people.get(t).name })),
+      wishes: this.botSeats().length ? this.gameSeats.map((t) => this.people.get(t).wish) : [],
       ...this.gameHooks(),
     });
   }
@@ -146,6 +204,7 @@ export class Room {
   broadcast() {
     this.sendAll((p) => this.view(p));
     this.options.changed?.(this);
+    this.playBots();
   }
 
   view(person) {
@@ -153,9 +212,10 @@ export class Room {
     return {
       t: 'state', code: this.code, name: person.name,
       isHost: person.token === this.host, seat: this.seatOf(person.token) || null,
+      practice: this.botSeats().length > 0, wish: person.wish ?? null,
       size: this.size, board: this.board, settings: this.settings,
       seats: seats.map((t) => { const p = this.people.get(t);
-        return p ? { name: p.name, online: p.sends.size > 0, host: t === this.host } : null; }),
+        return p ? { name: p.name, online: !!p.bot || p.sends.size > 0, host: t === this.host, bot: !!p.bot } : null; }),
       standing: [...this.people.values()].filter((p) => p.name && p.sends.size && !seats.includes(p.token)).map((p) => p.name),
       game: this.game?.view(this.seatOf(person.token)) ?? null,
     };
@@ -198,7 +258,7 @@ export class Rooms {
     await Promise.allSettled(rooms.map((r) => this.store.save(r.code, r.save())));
   }
   async shutdown() {
-    for (const r of this.map.values()) r.game?.stop();
+    for (const r of this.map.values()) r.stop();
     await this.saveNow();
     this.closed = true;
   }
@@ -214,7 +274,7 @@ export class Rooms {
   }
   sweep(now = Date.now()) {
     for (const [code, r] of this.map) {
-      if (r.emptySince && now - r.emptySince > EMPTY_MS) { r.game?.stop(); this.map.delete(code); }
+      if (r.emptySince && now - r.emptySince > EMPTY_MS) { r.stop(); this.map.delete(code); }
     }
   }
 }

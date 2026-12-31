@@ -35,6 +35,10 @@ With `REDIS_URL` set, rooms are saved after every change, and a game continues w
 
 The host can play too, or leave the seats to others and use their device only as the judge.
 
+## Practice
+
+The host can fill empty seats with computer players, then everyone picks the role they want to try. A friend can still take a computer player's seat before the cards are dealt. At night the phone also shows the judge's lines, so the order is easy to follow. Computer players act at random (`server/bots.js`) and leave people alone on the first night and day.
+
 ## Languages
 
 English and Simplified Chinese. Each phone follows its own language setting and has a button to switch. The judge speaks the language of the phone that does the talking, so that phone needs a voice for it. All text is in `public/i18n.js`, and the tests fail if a sentence has no Chinese version.
