@@ -125,3 +125,33 @@ test('phones pick up a night after the server restarts', { skip: !process.env.TE
   assert.equal(back[0].state.isHost, true);
   await back[0].until((p) => p.state.game.day === 1 && p.state.game.phase !== 'night');
 });
+
+test('one person can practise a whole game, and a friend can take a computer player\'s seat', async (t) => {
+  const server = await startServer({ port: 0, speed: 0.001 });
+  t.after(() => server.close());
+  for (const role of ['werewolf', 'seer']) {
+    const host = await phone(server.port, { t: 'create' }).until((p) => p.state);
+    host.send({ t: 'name', name: 'Host' });
+    host.send({ t: 'sit', seat: 3 });
+    host.send({ t: 'bots', on: true });
+    host.send({ t: 'wish', role });
+    await host.until((p) => p.state.wish === role && p.state.seats.every(Boolean));
+    const friend = await phone(server.port, { t: 'join', code: host.joined.code }).until((p) => p.state);
+    friend.send({ t: 'bots', on: false });
+    friend.send({ t: 'name', name: 'Friend' });
+    friend.send({ t: 'sit', seat: 3 });
+    friend.send({ t: 'sit', seat: 5 });
+    await friend.until((p) => p.state.seat === 5);
+    assert.equal(friend.state.seats.filter((s) => s.bot).length, 7);
+    assert.equal(friend.state.wish, null, 'a wish stays private');
+    friend.send({ t: 'stand' });
+    host.send({ t: 'bots', on: true });
+    await host.until((p) => p.state.seats.every(Boolean) && p.state.seats[4].bot);
+    // The host does nothing except move the day along, so timeouts and computer players carry the game.
+    host.onState = ({ game: g }) => { if (g?.next && ['deal', 'dusk', 'resolve', 'vote', 'talk'].includes(g.phase)) host.send({ t: 'next', step: g.step }); };
+    host.send({ t: 'start' });
+    await host.until((p) => p.state.game);
+    assert.equal(host.state.game.me.role, role);
+    await host.until((p) => p.state.game?.phase === 'over');
+  }
+});

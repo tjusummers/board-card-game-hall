@@ -26,7 +26,7 @@ const DEATHS = {
 const speechMs = (line) => 900 + Math.max(write('en', line).length * 75, write('zh', line).length * 230);
 
 export class Game {
-  constructor({ board, settings, seats, onChange = () => {}, onSay = () => {}, rand = randomInt,
+  constructor({ board, settings, seats, wishes = [], onChange = () => {}, onSay = () => {}, rand = randomInt,
     timers = { set: setTimeout, clear: clearTimeout, now: Date.now }, speed = 1 }) {
     Object.assign(this, { board, settings, onChange, onSay, rand, timers, speed });
     const deck = Object.entries(board.roles).flatMap(([r, n]) => Array(n).fill(r));
@@ -35,6 +35,14 @@ export class Game {
       const j = rand(0, i + 1);
       [deck[i], deck[j]] = [deck[j], deck[i]];
     }
+    // Practice games let people ask for a role. When two want the same card, the lower seat gets it.
+    const given = new Set();
+    wishes.forEach((role, seat) => {
+      const from = role ? deck.findIndex((r, i) => r === role && !given.has(i)) : -1;
+      if (from < 0) return;
+      [deck[seat], deck[from]] = [deck[from], deck[seat]];
+      given.add(seat);
+    });
     this.players = seats.map((s, i) => ({ seat: i + 1, name: s.name, role: deck[i],
       alive: true, canVote: true, revealed: false, ready: false }));
     this.phase = 'deal';

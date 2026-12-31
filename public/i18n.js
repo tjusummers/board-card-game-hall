@@ -139,6 +139,14 @@ const ZH = {
   'Test voice': '测试语音',
   'The judge will speak from this phone.': '法官语音将从这部手机播出。',
 
+  // Practice
+  'Computer {n}': '电脑{n}号',
+  'Practice with computer players': '练习：用电脑玩家补满空位',
+  'Remove computer players': '移除电脑玩家',
+  'Computer players take the empty seats, so you can try the game alone or with a few friends.': '电脑玩家会坐满空位，你可以一个人或和几位朋友先试玩。',
+  'Your role in this practice game': '练习时你的身份',
+  Random: '随机',
+
   // Game
   'Role cards': '身份牌',
   Daybreak: '天亮',

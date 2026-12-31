@@ -302,3 +302,35 @@ test('Chinese covers every screen text, role and board', () => {
   assert.equal(write('en', ['{seats} are running for sheriff.', { seats: [1, 2, 3] }]), 'Number 1, number 2 and number 3 are running for sheriff.');
   assert.equal(writeAll('zh', ['An old saved sentence.']), 'An old saved sentence.');
 });
+
+test('the judge calls every step in the right order, open then close', () => {
+  const calls = { guard: 'Guard', wolves: 'Werewolves', witch: 'Witch', seer: 'Seer' };
+  for (const b of Object.values(BOARDS).flat()) for (const act of [true, false]) {
+    const t = make(b.id);
+    t.said.length = 0;
+    t.g.next();
+    while (['night', 'dawn'].includes(t.g.phase)) {
+      const q = !act ? undefined : t.g.players.map((p) => [p.seat, t.g.view(p.seat).prompt]).find(([, x]) => x);
+      if (q?.[1].kind === 'guard') t.act(q[0], 'guard', 0);
+      if (q?.[1].kind === 'witch') t.act(q[0], 'witchPass');
+      t.timers.tick();
+    }
+    const steps = Object.keys(calls).filter((k) => k !== 'guard' || b.roles.guard);
+    const heads = t.said.map((l) => l.split('.')[0]);
+    assert.deepEqual(heads.slice(0, steps.length * 2 + 2), ['Night falls',
+      ...steps.flatMap((k) => [`${calls[k]}, open your eyes`, `${calls[k]}, close your eyes`]), 'Day breaks'], b.id);
+  }
+});
+
+test('people get the role they ask for in practice, and the deck stays the same', () => {
+  const b = findBoard('12-knight');
+  for (let k = 0; k < 50; k++) {
+    const g = new Game({ board: b, settings: { sheriff: false, selfSave: 'first', nightSeconds: 45 }, timers: clock(),
+      seats: Array(12).fill({ name: 'x' }), wishes: ['seer', 'seer', 'knight', null, 'hunter'] });
+    assert.equal(g.p(1).role, 'seer');
+    assert.equal(g.p(3).role, 'knight');
+    const count = {};
+    for (const p of g.players) count[p.role] = (count[p.role] || 0) + 1;
+    assert.deepEqual(count, { ...b.roles });
+  }
+});

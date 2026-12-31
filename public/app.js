@@ -127,6 +127,12 @@ let editingName = false;
 let setupOpen = false;
 
 function render() {
+  // Computer players are named here, so each phone sees them in its own language.
+  state?.seats.forEach((p, i) => {
+    if (!p?.bot) return;
+    p.name = t('Computer {n}', { n: i + 1 });
+    if (state.game) state.game.players[i].name = p.name;
+  });
   const step = state?.game ? state.game.step : 'lobby';
   if (ui.step !== step) ui = { step, pick: null, card: false, power: false };
   const night = state?.game?.phase === 'night';
@@ -224,14 +230,25 @@ function lobby() {
       return h('div', { class: 'cell' },
         button([h('span', { class: 'num' }, seat), h('span', { class: 'who' }, p ? p.name : t('Free')), p && !p.online && h('small', null, t('offline'))],
           () => (mine ? send({ t: 'stand' }) : send({ t: 'sit', seat })),
-          `seat ${mine ? 'mine' : p ? 'taken' : 'free'}`, { disabled: p && !mine, 'aria-label': t('Number {n}, {name}', { n: seat, name: p ? p.name : t('Free') }) }),
+          `seat ${mine ? 'mine' : p ? 'taken' : 'free'}`, { disabled: p && !p.bot && !mine, 'aria-label': t('Number {n}, {name}', { n: seat, name: p ? p.name : t('Free') }) }),
         s.isHost && p && !mine && button('×', () => send({ t: 'unseat', seat }), 'x', { 'aria-label': t('Free number {n}', { n: seat }) }));
     })),
+    s.isHost && (s.practice || filled < s.size) && [
+      button(s.practice ? t('Remove computer players') : t('Practice with computer players'), () => send({ t: 'bots', on: !s.practice })),
+      !s.practice && h('p', { class: 'sub' }, t('Computer players take the empty seats, so you can try the game alone or with a few friends.'))],
+    s.practice && s.seat && wishRow(b),
     h('h2', null, t('{n} players: {board}', { n: s.size, board: boardName(lang, b) })),
     roleRow(b),
     h('p', { class: 'sub' }, rulesLine(s.settings)),
     s.isHost ? hostSetup() : h('p', { class: 'wait' }, filled === s.size ? t('Everyone is seated. Waiting for the host to start.') : t('The host starts the game when every number is taken.')),
   ];
+}
+
+function wishRow(b) {
+  const options = [[null, t('Random')], ...Object.keys(b.roles).map((r) => [r, roleName(lang, r, ROLES[r])])];
+  const wish = b.roles[state.wish] ? state.wish : null;
+  return h('fieldset', null, h('legend', null, t('Your role in this practice game')),
+    h('div', { class: 'choices' }, options.map(([r, text]) => button(text, () => send({ t: 'wish', role: r }), r === wish ? 'on' : '', { 'aria-pressed': String(r === wish) }))));
 }
 
 const SELF_SAVE = { first: 'The witch can save herself on the first night only.', never: 'The witch can never save herself.', always: 'The witch can save herself on any night.' };
@@ -283,6 +300,7 @@ function game() {
   const night = g.phase === 'night';
   if (night) {
     return [h('header', { class: 'top' }, h('h1', null, t('Night {n}', { n: g.day })), me && h('span', { class: 'tag' }, t('You are {n}', { n: me.seat }))),
+      state.practice && h('p', { class: 'caption' }, writeAll(lang, g.caption)),
       g.prompt ? promptPanel(g.prompt) : h('section', { class: 'sleep' }, h('div', { class: 'moon' }),
         h('p', null, !me ? t('The table is asleep.') : me.alive ? t('Keep your eyes closed until your role is called.') : t('You are out of the game. Please stay silent.')))];
   }
