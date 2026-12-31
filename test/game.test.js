@@ -263,3 +263,21 @@ test('random games on every board always finish', () => {
   }
   assert.ok(wins.wolf && wins.good);
 });
+
+test('a game saved at any moment continues the same way in a new process', () => {
+  const t = make('12-knight', { sheriff: true });
+  let g = t.g;
+  let moves = 0;
+  while (g.phase !== 'over') {
+    assert.ok(++moves < 3000);
+    // Throw the old game away after every move and carry on from its JSON.
+    const before = JSON.stringify(g.players.map((p) => ({ ...g.view(p.seat), prompt: null })));
+    g.stop();
+    g = Game.restore(JSON.parse(JSON.stringify(g.save())), { timers: t.timers, onChange() {}, onSay() {} });
+    assert.equal(JSON.stringify(g.players.map((p) => ({ ...g.view(p.seat), prompt: null }))), before);
+    g.resume();
+    if (t.timers.busy) t.timers.tick();
+    else if (g.phase === 'vote') g.act(g.vote.voters[0], { type: 'vote', target: g.vote.targets[0], step: g.stepId }) && g.next();
+    else g.next();
+  }
+});

@@ -24,6 +24,31 @@ export class Room {
     this.emptySince = Date.now();
   }
 
+  save() {
+    return { host: this.host, size: this.size, board: this.board, settings: this.settings, seats: this.seats,
+      gameSeats: this.gameSeats, game: this.game?.save() ?? null,
+      people: [...this.people.values()].map(({ token, id, name }) => ({ token, id, name })) };
+  }
+
+  static restore(code, options, { people, game, ...data }) {
+    const room = Object.assign(new Room(code, options), data);
+    for (const p of people) room.people.set(p.token, { ...p, sends: new Set() });
+    if (game) room.game = Game.restore(game, room.gameHooks());
+    room.waiting = !!game;
+    return room;
+  }
+
+  gameHooks() {
+    return { speed: this.options.speed, onChange: () => this.broadcast(), onSay: (text) => this.sendAll(() => ({ t: 'say', text })) };
+  }
+
+  // After a restart the night waits until the host's phone, which is the judge's voice, is back.
+  resumeFor(person) {
+    if (!this.waiting || person.token !== this.host) return;
+    this.waiting = false;
+    this.game?.resume();
+  }
+
   join(token, send) {
     let person = this.people.get(token);
     if (!person) {
@@ -104,10 +129,9 @@ export class Room {
   start() {
     this.gameSeats = [...this.seats];
     this.game = new Game({
-      board: findBoard(this.board), settings: { ...this.settings }, speed: this.options.speed,
+      board: findBoard(this.board), settings: { ...this.settings },
       seats: this.gameSeats.map((t) => ({ name: this.people.get(t).name })),
-      onChange: () => this.broadcast(),
-      onSay: (text) => this.sendAll(() => ({ t: 'say', text })),
+      ...this.gameHooks(),
     });
   }
 
@@ -119,7 +143,10 @@ export class Room {
     }
   }
 
-  broadcast() { this.sendAll((p) => this.view(p)); }
+  broadcast() {
+    this.sendAll((p) => this.view(p));
+    this.options.changed?.(this);
+  }
 
   view(person) {
     const seats = this.game ? this.gameSeats : this.seats;
@@ -136,8 +163,46 @@ export class Room {
 }
 
 export class Rooms {
-  constructor(options = {}) { this.options = { speed: 1, ...options }; this.map = new Map(); }
-  get(code) { return this.map.get(String(code).toUpperCase()); }
+  constructor({ store = null, ...options } = {}) {
+    this.options = { speed: 1, ...options, changed: (room) => this.saveSoon(room) };
+    this.store = store;
+    this.map = new Map();
+    this.loading = new Map(); // code -> promise, so friends who return together share one load
+    this.unsaved = new Set();
+  }
+
+  async find(raw) {
+    const code = String(raw).toUpperCase();
+    if (this.map.has(code)) return this.map.get(code);
+    if (!this.store || !/^[A-Z]{4}$/.test(code)) return undefined;
+    if (!this.loading.has(code)) {
+      this.loading.set(code, this.store.load(code)
+        .then((data) => { if (data) this.map.set(code, Room.restore(code, this.options, data)); })
+        .finally(() => this.loading.delete(code)));
+    }
+    await this.loading.get(code);
+    return this.map.get(code);
+  }
+
+  // Many taps close together become one write.
+  saveSoon(room) {
+    if (!this.store || this.closed) return;
+    this.unsaved.add(room);
+    this.saveTimer ??= setTimeout(() => this.saveNow(), 250);
+  }
+  async saveNow() {
+    clearTimeout(this.saveTimer);
+    this.saveTimer = null;
+    const rooms = [...this.unsaved];
+    this.unsaved.clear();
+    await Promise.allSettled(rooms.map((r) => this.store.save(r.code, r.save())));
+  }
+  async shutdown() {
+    for (const r of this.map.values()) r.game?.stop();
+    await this.saveNow();
+    this.closed = true;
+  }
+
   create() {
     this.sweep();
     if (this.map.size >= MAX_ROOMS) return null;

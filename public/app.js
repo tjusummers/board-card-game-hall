@@ -68,6 +68,8 @@ function connect() {
     setTimeout(connect, Math.min(5000, 400 * 2 ** retry++));
   };
 }
+// Free hosts put a site to sleep when no messages arrive, for example during a long speech.
+setInterval(() => { if (state) send({ t: 'awake' }); }, 60000);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
   if (!failed && ws && ws.readyState > 1) connect();

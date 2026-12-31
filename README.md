@@ -12,9 +12,19 @@ npm start
 Open the address it prints, create a room, and share the link or QR code. Phones must be able to reach the server:
 
 - **Same Wi-Fi:** run it on a laptop. The invitation uses the laptop's Wi-Fi address. The laptop's firewall must allow port 3000.
-- **On the internet:** run it on any host that supports Node 20 or newer (or the `Dockerfile`) and WebSockets. It listens on `PORT`. Use one instance only, because rooms live in memory. A restart closes all rooms.
+- **On the internet:** run it on any host that supports Node 20 or newer (or the `Dockerfile`) and WebSockets. It listens on `PORT`. Use one instance only.
 
 HTTPS is better for phones. Browsers only let a page keep the screen awake over HTTPS, so on plain Wi-Fi ask everyone to lengthen their auto-lock time.
+
+### Render
+
+`render.yaml` sets up a free web service and a free Key Value store. In the Render dashboard choose **New > Blueprint**, connect this repository, and deploy.
+
+The free service sleeps after 15 minutes without traffic and takes about a minute to wake. Open rooms send a small message every minute, so it does not sleep while someone has the game on screen.
+
+### Restarts
+
+With `REDIS_URL` set, rooms are saved after every change, and a game continues where it was once the phones reconnect. Without it, rooms live in memory and a restart closes them. The free Key Value store is itself memory only, so if both restart together the game is lost.
 
 ## How a game runs
 
@@ -37,7 +47,7 @@ Groups differ on these points. This is what the game does:
 - A tied vote goes to a second round between the tied players. A second tie means nobody leaves.
 - Last words are for players who die on the first night or are voted out.
 
-Boards and role texts are in `public/werewolf.js`, the rules in `server/game.js`, rooms and seats in `server/rooms.js`.
+Boards and role texts are in `public/werewolf.js`, the rules in `server/game.js`, rooms and seats in `server/rooms.js`, saving in `server/store.js`.
 
 ## Test
 

@@ -106,3 +106,22 @@ for (const size of [9, 10, 11, 12]) {
     await host.until((p) => !p.state.game && p.state.seats.every(Boolean));
   });
 }
+
+test('phones pick up a night after the server restarts', { skip: !process.env.TEST_REDIS_URL && 'set TEST_REDIS_URL to run' }, async (t) => {
+  const redisUrl = process.env.TEST_REDIS_URL;
+  const first = await startServer({ port: 0, speed: 0.01, redisUrl });
+  const { host, phones, code } = await seated(first, 9);
+  host.send({ t: 'start' });
+  await host.until((p) => p.state.game);
+  host.send({ t: 'next', step: host.state.game.step });
+  await Promise.any(phones.map((p) => p.until((x) => x.state.game?.prompt?.kind === 'wolves')));
+  const roles = phones.map((p) => p.state.game.me.role);
+  await first.close();
+
+  const second = await startServer({ port: 0, speed: 0.01, redisUrl });
+  t.after(() => second.close());
+  const back = await Promise.all(phones.map((p) => phone(second.port, { t: 'join', code, token: p.joined.token }).until((x) => x.state?.game)));
+  assert.deepEqual(back.map((p) => p.state.game.me.role), roles);
+  assert.equal(back[0].state.isHost, true);
+  await back[0].until((p) => p.state.game.day === 1 && p.state.game.phase !== 'night');
+});

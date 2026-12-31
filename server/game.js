@@ -60,13 +60,40 @@ export class Game {
   }
   log(text) { this.history.push({ day: this.day, night: this.phase === 'night', text }); }
   bump() { this.stepId++; }
-  after(ms, fn) {
+  // Every timer runs tick(), which works out what is due from the state alone.
+  // That is what lets a saved game carry on in a new process.
+  after(ms) {
     this.timers.clear(this.timer);
     this.stepMs = ms * this.speed;
     this.deadline = this.timers.now() + this.stepMs;
-    this.timer = this.timers.set(() => { this.fresh = true; fn(); this.onChange(); }, ms * this.speed);
+    this.timer = this.timers.set(() => { this.timer = null; this.fresh = true; this.tick(); this.onChange(); }, ms * this.speed);
   }
-  stop() { this.timers.clear(this.timer); }
+  stop() { this.timers.clear(this.timer); this.timer = null; }
+
+  tick() {
+    if (this.phase === 'dawn') return this.badge === 'open' ? this.startSignup() : this.announceDeaths();
+    if (this.phase !== 'night') return;
+    const n = this.night;
+    if (n.stage === 'closed') this.openStep(n.i + 1);
+    else if (n.stage === 'open' && this.actors(n.steps[n.i]).length) this.timeoutStep();
+    else this.closeStep();
+  }
+
+  // ---- saving and restoring ----
+  save() {
+    const { onChange, onSay, rand, timers, timer, speed, ...data } = this;
+    return data;
+  }
+  static restore(data, { onChange, onSay, speed = 1, rand = randomInt,
+    timers = { set: setTimeout, clear: clearTimeout, now: Date.now } }) {
+    return Object.assign(Object.create(Game.prototype), data, { onChange, onSay, speed, rand, timers, timer: null });
+  }
+  // Repeats the judge's last line and restarts the clock that the old process was running.
+  resume() {
+    if (this.timer) return;
+    this.onSay(this.caption);
+    if (['night', 'dawn'].includes(this.phase)) this.after(this.stepMs / this.speed);
+  }
 
   // ---- night ----
   startNight() {
@@ -77,7 +104,7 @@ export class Game {
     const has = (r) => r in this.board.roles;
     this.night = { steps: [has('guard') && 'guard', 'wolves', 'witch', 'seer'].filter(Boolean),
       i: -1, stage: 'closed', picks: {}, guard: null, kill: null, save: false, poison: null, check: null };
-    this.after(this.say('Night falls. Everyone, close your eyes.') + 2500, () => this.openStep(0));
+    this.after(this.say('Night falls. Everyone, close your eyes.') + 2500);
   }
 
   actors(step) {
@@ -93,8 +120,8 @@ export class Game {
     const ms = this.say(STEP_LINES[n.steps[i]][0]);
     n.minEnd = this.timers.now() + (ms + 3000) * this.speed;
     // A dead role is still called, for a believable time, so the table learns nothing.
-    if (!this.actors(n.steps[i]).length) this.after(ms + this.rand(6000, 15000), () => this.closeStep());
-    else this.after(ms + this.settings.nightSeconds * 1000, () => this.timeoutStep());
+    if (!this.actors(n.steps[i]).length) this.after(ms + this.rand(6000, 15000));
+    else this.after(ms + this.settings.nightSeconds * 1000);
   }
 
   timeoutStep() {
@@ -106,14 +133,14 @@ export class Game {
     this.bump();
     this.night.stage = 'done';
     const left = (this.night.minEnd - this.timers.now()) / this.speed;
-    this.after(Math.max(1200, left), () => this.closeStep());
+    this.after(Math.max(1200, left));
   }
 
   closeStep() {
     this.bump();
     const n = this.night;
     n.stage = 'closed';
-    this.after(this.say(STEP_LINES[n.steps[n.i]][1]) + 1500, () => this.openStep(n.i + 1));
+    this.after(this.say(STEP_LINES[n.steps[n.i]][1]) + 1500);
   }
 
   wolvesAgreed() {
@@ -151,7 +178,7 @@ export class Game {
     this.phase = 'dawn';
     this.bump();
     const ms = this.say('Day breaks. Everyone, open your eyes.');
-    this.after(ms + 500, () => this.badge === 'open' ? this.startSignup() : this.announceDeaths());
+    this.after(ms + 500);
   }
 
   // ---- sheriff election ----
