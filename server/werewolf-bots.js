@@ -10,7 +10,8 @@ export function decide(game, seat, people, rand) {
   const view = game.view(seat);
   const q = view.prompt;
   if (!q) return null;
-  const pick = (list) => list[rand(0, list.length)];
+  // randomInt refuses an empty range, so an empty list has to be caught here.
+  const pick = (list) => (list.length ? list[rand(0, list.length)] : undefined);
   const chance = (percent) => rand(0, 100) < percent;
   const mates = view.players.filter((p) => p.mate).map((p) => p.seat);
   const spare = game.day === 1 ? people : [];

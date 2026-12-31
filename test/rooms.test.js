@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import WebSocket from 'ws';
 import { startServer } from '../server/index.js';
+import { Room } from '../server/rooms.js';
 
 // A phone on the real network protocol.
 function phone(port, first) {
@@ -147,11 +148,94 @@ test('one person can practise a whole game, and a friend can take a computer pla
     friend.send({ t: 'stand' });
     host.send({ t: 'bots', on: true });
     await host.until((p) => p.state.seats.every(Boolean) && p.state.seats[4].bot);
-    // The host does nothing except move the day along, so timeouts and computer players carry the game.
-    host.onState = ({ game: g }) => { if (g?.next && ['deal', 'dusk', 'resolve', 'vote', 'talk'].includes(g.phase)) host.send({ t: 'next', step: g.step }); };
+    // The host votes, attacks as a werewolf, and moves the day along. Computer players do the rest.
+    host.onState = ({ game: g }) => {
+      const q = g?.prompt;
+      const act = (type, target) => host.send({ t: 'act', type, target, step: g.step });
+      if (q?.kind === 'vote') act('vote', q.targets.find((s) => s !== 3));
+      else if (q?.kind === 'wolves') {
+        const target = q.targets.find((s) => !g.players[s - 1].mate && s !== 3);
+        if (q.agreed) act('wolfConfirm'); else if (q.picks[3] !== target) act('wolfPick', target);
+      } else if (g?.next && ['deal', 'dusk', 'resolve', 'talk'].includes(g.phase)) host.send({ t: 'next', step: g.step });
+    };
     host.send({ t: 'start' });
     await host.until((p) => p.state.game);
     assert.equal(host.state.game.me.role, role);
     await host.until((p) => p.state.game?.phase === 'over');
   }
+});
+
+test('the host picks the game, and can change it while friends keep their seats', async (t) => {
+  const server = await startServer({ port: 0, speed: 0.001 });
+  t.after(() => server.close());
+  const host = await phone(server.port, { t: 'create', kind: 'avalon' }).until((p) => p.state);
+  assert.deepEqual([host.state.kind, host.state.size, host.state.board], ['avalon', 6, 'a6-morgana']);
+  const friend = await phone(server.port, { t: 'join', code: host.joined.code }).until((p) => p.state);
+  friend.send({ t: 'name', name: 'Friend' });
+  friend.send({ t: 'sit', seat: 4 });
+  friend.send({ t: 'setup', kind: 'werewolf' });
+  host.send({ t: 'setup', lady: true });
+  host.send({ t: 'name', name: 'Host' });
+  await host.until((p) => p.state.name && p.state.seats[3]);
+  assert.equal(host.state.kind, 'avalon', 'only the host changes the game');
+  assert.equal(host.state.settings.lady, false, 'no Lady of the Lake with 6 players');
+  host.send({ t: 'setup', size: 10, lady: true });
+  host.send({ t: 'setup', lady: true });
+  await host.until((p) => p.state.settings.lady && p.state.size === 10);
+  host.send({ t: 'setup', kind: 'werewolf', size: 12, nightSeconds: 90 });
+  await friend.until((p) => p.state.kind === 'werewolf' && p.state.size === 12);
+  assert.deepEqual(friend.state.settings, { sheriff: true, selfSave: 'first', nightSeconds: 90 });
+  assert.equal(friend.state.seat, 4);
+  host.send({ t: 'setup', size: 9 });
+  await host.until((p) => p.state.size === 9);
+  assert.deepEqual(host.state.settings, { sheriff: false, selfSave: 'first', nightSeconds: 90 });
+  const odd = await phone(server.port, { t: 'create', kind: 'constructor' }).until((p) => p.state);
+  assert.equal(odd.state.kind, 'werewolf');
+});
+
+for (const size of [6, 7, 8, 9, 10]) {
+  test(`practising Avalon alone with ${size} seats, taking part as a person would`, async (t) => {
+    const server = await startServer({ port: 0, speed: 0.001 });
+    t.after(() => server.close());
+    const host = await phone(server.port, { t: 'create', kind: 'avalon' }).until((p) => p.state);
+    host.send({ t: 'setup', size, lady: true });
+    host.send({ t: 'setup', lady: true });
+    host.send({ t: 'name', name: 'Host' });
+    host.send({ t: 'sit', seat: 2 });
+    host.send({ t: 'bots', on: true });
+    host.send({ t: 'wish', role: 'merlin' });
+    await host.until((p) => p.state.wish && p.state.seats.every(Boolean));
+    host.onState = ({ game: g, seat }) => {
+      const q = g?.prompt;
+      const act = (type, target) => host.send({ t: 'act', type, target, step: g.step });
+      const key = JSON.stringify([g?.step, g?.phase, q && { ...q, left: 0 }]);
+      if (key === host.answered) return;
+      host.answered = key;
+      if (q?.kind === 'ready') { act('ready'); host.send({ t: 'next', step: g.step }); }
+      if (q?.kind === 'team') { if (q.picks.length === q.size) act('propose'); else act('teamPick', g.players.find((p) => !q.picks.includes(p.seat)).seat); }
+      if (q?.kind === 'vote') act('vote', 1);
+      if (q?.kind === 'quest') act('quest', 1);
+      if (q?.kind === 'lady') { if (q.result) act('checkSeen'); else act('check', q.targets[0]); }
+      assert.equal(seat, 2);
+    };
+    host.send({ t: 'start' });
+    await host.until((p) => p.state.game?.phase === 'over');
+    assert.equal(host.state.game.me.role, 'merlin');
+    host.onState = null;
+    host.send({ t: 'lobby' });
+    await host.until((p) => !p.state.game);
+  });
+}
+
+test('a saved room comes back with its game, and rooms saved before Avalon are Werewolf', () => {
+  const options = { speed: 1 };
+  const room = new Room('ABCD', options, 'avalon');
+  const host = room.join(null, () => {});
+  for (const m of [{ t: 'name', name: 'Host' }, { t: 'sit', seat: 1 }, { t: 'bots', on: true }, { t: 'start' }]) room.handle(host, m);
+  room.stop();
+  const back = Room.restore('ABCD', options, JSON.parse(JSON.stringify(room.save())));
+  assert.deepEqual([back.kind, back.view(host).game.me], ['avalon', room.view(host).game.me]);
+  const { kind, ...old } = JSON.parse(JSON.stringify(new Room('EFGH', options).save()));
+  assert.equal(kind, 'werewolf');
+  assert.equal(Room.restore('EFGH', options, old).kind, 'werewolf');
 });

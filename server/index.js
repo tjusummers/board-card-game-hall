@@ -13,6 +13,9 @@ const page = file('../public/index.html', 'text/html; charset=utf-8');
 const js = 'text/javascript; charset=utf-8';
 const FILES = {
   '/app.js': file('../public/app.js', js),
+  '/avalon.js': file('../public/avalon.js', js),
+  '/avalon-view.js': file('../public/avalon-view.js', js),
+  '/games.js': file('../public/games.js', js),
   '/icons.js': file('../public/icons.js', js),
   '/i18n.js': file('../public/i18n.js', js),
   '/werewolf.js': file('../public/werewolf.js', js),
@@ -58,7 +61,7 @@ export async function startServer({ port = 3000, speed = 1, redisUrl } = {}) {
       if (opening || (msg.t !== 'create' && msg.t !== 'join')) return;
       opening = true;
       let target;
-      try { target = msg.t === 'create' ? rooms.create() : await rooms.find(msg.code); } catch {
+      try { target = msg.t === 'create' ? rooms.create(msg.kind) : await rooms.find(msg.code); } catch {
         // Storage did not answer. Closing makes the phone try again instead of losing its room.
         return ws.close();
       }

@@ -49,7 +49,12 @@ export const BOARDS = {
   ],
 };
 
+export const ICON = 'werewolf';
 export const SIZES = Object.keys(BOARDS).map(Number);
-export const findBoard = (id) => Object.values(BOARDS).flat().find((b) => b.id === id);
 export const isWolf = (role) => ROLES[role].team === 'wolf';
-export const defaultSheriff = (size) => size >= 11;
+
+// The rules a host can change, and what they start as.
+export const allowed = () => ({ sheriff: [true, false], selfSave: ['first', 'never', 'always'], nightSeconds: [30, 45, 60, 90] });
+export const defaults = { sheriff: false, selfSave: 'first', nightSeconds: 45 };
+// What changing the number of players sets again.
+export const bySize = (size) => ({ sheriff: size >= 11 });

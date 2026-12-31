@@ -32,6 +32,11 @@ input { font-size: 18px; width: 100%; min-width: 0; }
 .home { display: flex; flex-direction: column; gap: 16px; padding-top: 9vh; }
 .home h1 { font-size: 2.8rem; } .home p { margin: 0; }
 .moon { width: 132px; height: 132px; border-radius: 50%; background: var(--sun); padding: 30px; }
+.home h2 { margin: 10px 0 -4px; }
+.games { display: grid; gap: 10px; }
+.game { display: flex; align-items: center; gap: 16px; text-align: left; padding: 14px; }
+.game .moon { flex: none; width: 72px; height: 72px; padding: 15px; color: #1d2a26; } .game svg { display: block; }
+.game b { display: block; font: 600 1.4rem/1.2 var(--serif); } .game small { font-size: .92rem; font-weight: 400; color: var(--soft); }
 .alert { color: var(--wolf); font-weight: 600; }
 
 .invite { display: grid; grid-template-columns: 132px 1fr; gap: 16px; align-items: center; margin-top: 16px; }
@@ -56,14 +61,14 @@ input { font-size: 18px; width: 100%; min-width: 0; }
 .roles, .plain, .reveal { list-style: none; padding: 0; margin: 10px 0; }
 .roles { display: flex; flex-wrap: wrap; gap: 6px 16px; }
 .roles li { display: flex; align-items: center; gap: 6px; } .roles svg { width: 22px; height: 22px; display: block; }
-.roles .wolf, .reveal .wolf { color: var(--wolf); }
+.roles .wolf, .reveal .wolf, .roles .evil, .reveal .evil { color: var(--wolf); }
 .setup { margin-top: 20px; }
 fieldset { border: 0; padding: 0; margin: 14px 0 0; } legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
 .choices { display: flex; flex-wrap: wrap; gap: 8px; } .choices button { flex: 1 1 auto; }
 summary { padding: 12px 0; cursor: pointer; font-weight: 600; }
 .voice { margin: 14px 0; }
 .bar { position: fixed; inset: auto 0 0; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); background: var(--bg); border-top: 1px solid var(--line); z-index: 2; }
-.bar button { display: block; width: 100%; max-width: 28rem; margin: 0 auto; }
+.bar > button { display: block; width: 100%; max-width: 28rem; margin: 0 auto; }
 
 .caption { font: 1.2rem/1.4 var(--serif); margin: 14px 0; }
 .prompt { margin: 16px 0; display: grid; gap: 12px; } .prompt h2 { margin: 0; } .prompt p, .prompt .seats { margin: 0; }
@@ -78,11 +83,22 @@ body:not(.night) .prompt { background: var(--surface); border-radius: 14px; padd
 .cardback { width: 100%; min-height: 64px; background: var(--ink); color: var(--bg); border-color: var(--ink); }
 .mine-panel { display: grid; gap: 10px; margin: 16px 0; } .mine-panel p { margin: 0; }
 .card { background: var(--ink); color: var(--bg); border-radius: 14px; padding: 24px 20px; text-align: center; }
-.card.wolf { background: var(--wolf); }
+.card.wolf, .card.evil { background: var(--wolf); }
 .card .art { width: 96px; margin: 0 auto; } .card h2 { font-size: 1.8rem; margin: 10px 0 6px; }
 .confirm { border: 1.5px solid var(--wolf); border-radius: 14px; padding: 14px; display: grid; gap: 10px; }
+.bar .confirm { max-width: 28rem; margin: 0 auto; }
 .result { margin: 20px 0; }
 .reveal li { display: grid; grid-template-columns: 2rem 28px 1fr auto; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
 .reveal svg { width: 26px; height: 26px; display: block; } .reveal .num { font: 600 1.3rem var(--serif); }
 .reveal .who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .reveal .dead .num { text-decoration: line-through; }
 #net { position: fixed; inset: 0 0 auto; padding: calc(8px + env(safe-area-inset-top)) 16px 8px; text-align: center; background: var(--wolf); color: #fff; z-index: 3; }
+.track ol { list-style: none; display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; padding: 0; margin: 14px 0 8px; }
+.track li { display: grid; justify-items: center; align-content: center; min-height: 64px; border: 1.5px solid var(--line); border-radius: 10px; }
+.track b { font: 600 1.5rem/1.1 var(--serif); } .track small { font-size: .75rem; line-height: 1.2; text-align: center; }
+.track .now { border-color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--ink); }
+.track .ok { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.track .bad { background: var(--wolf); border-color: var(--wolf); color: #fff; }
+.seat.chosen { background: var(--sun); border-color: var(--sun); color: #1d2a26; }
+.seat.evil { color: var(--wolf); border-color: var(--wolf); }
+.play { min-height: 88px; font-size: 1.15rem; }
+.votes li { padding: 8px 0; border-bottom: 1px solid var(--line); }
