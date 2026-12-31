@@ -2,6 +2,7 @@
 // and view() decides what each phone is allowed to know.
 import { randomInt } from 'node:crypto';
 import { ROLES, isWolf } from '../public/werewolf.js';
+import { write } from '../public/i18n.js';
 
 const STEP_LINES = {
   guard: ['Guard, open your eyes. Choose someone to protect.', 'Guard, close your eyes.'],
@@ -11,10 +12,18 @@ const STEP_LINES = {
 };
 const RANK = { final: 0, badge: 1, words: 2 };
 
-const speechMs = (text) => 900 + text.length * 75;
-const seatList = (seats) => seats.length < 2 ? `number ${seats[0]}`
-  : `${seats.slice(0, -1).map((s) => `number ${s}`).join(', ')} and number ${seats.at(-1)}`;
-const cap = (s) => s[0].toUpperCase() + s.slice(1);
+const DEATHS = {
+  wolves: 'Number {n} was killed by the werewolves.',
+  poison: 'Number {n} was poisoned.',
+  'voted out': 'Number {n} was voted out.',
+  shot: 'Number {n} was shot.',
+  'self-destruct': 'Number {n} self-destructed.',
+  duel: 'Number {n} died in the duel.',
+  whiteWolfKing: 'Number {n} was taken by the White Wolf King.',
+};
+
+// Long enough for the slower of the two languages, since any phone may be the one speaking.
+const speechMs = (line) => 900 + Math.max(write('en', line).length * 75, write('zh', line).length * 230);
 
 export class Game {
   constructor({ board, settings, seats, onChange = () => {}, onSay = () => {}, rand = randomInt,
@@ -31,7 +40,7 @@ export class Game {
     this.phase = 'deal';
     this.day = 0;
     this.stepId = 1;
-    this.caption = '';
+    this.caption = [];
     this.fresh = true;
     this.sheriff = null;
     this.badge = settings.sheriff ? 'open' : 'off'; // open, held, lost, off
@@ -52,13 +61,15 @@ export class Game {
   get alive() { return this.players.filter((p) => p.alive); }
   aliveSeats() { return this.alive.map((p) => p.seat); }
   // Lines spoken in response to one event are shown together as one caption.
-  say(text) {
-    this.caption = this.fresh ? text : `${this.caption} ${text}`;
+  // Nothing here is a finished sentence: phones write each line in their own language.
+  say(template, params) {
+    const line = [template, params];
+    this.caption = this.fresh ? [line] : [...this.caption, line];
     this.fresh = false;
-    this.onSay(text);
-    return speechMs(text);
+    this.onSay([line]);
+    return speechMs(line);
   }
-  log(text) { this.history.push({ day: this.day, night: this.phase === 'night', text }); }
+  log(...lines) { this.history.push({ day: this.day, night: this.phase === 'night', text: lines }); }
   bump() { this.stepId++; }
   // Every timer runs tick(), which works out what is due from the state alone.
   // That is what lets a saved game carry on in a new process.
@@ -86,6 +97,8 @@ export class Game {
   }
   static restore(data, { onChange, onSay, speed = 1, rand = randomInt,
     timers = { set: setTimeout, clear: clearTimeout, now: Date.now } }) {
+    // Games saved before the Chinese version hold the caption as one sentence.
+    data.caption = [data.caption].flat();
     return Object.assign(Object.create(Game.prototype), data, { onChange, onSay, speed, rand, timers, timer: null });
   }
   // Repeats the judge's last line and restarts the clock that the old process was running.
@@ -167,12 +180,12 @@ export class Game {
     }
     this.lastGuard = n.guard;
     const bits = [];
-    if (n.guard) bits.push(`Guard protected ${n.guard}`);
-    bits.push(n.kill ? `Werewolves attacked ${n.kill}` : 'Werewolves attacked nobody');
-    if (n.save) bits.push(`Witch saved ${n.kill}`);
-    if (n.poison) bits.push(`Witch poisoned ${n.poison}`);
-    if (n.check) bits.push(`Seer checked ${n.check}`);
-    this.log(bits.join('. ') + '.');
+    if (n.guard) bits.push(['Guard protected {n}.', { n: n.guard }]);
+    bits.push(n.kill ? ['Werewolves attacked {n}.', { n: n.kill }] : ['Werewolves attacked nobody.']);
+    if (n.save) bits.push(['Witch saved {n}.', { n: n.kill }]);
+    if (n.poison) bits.push(['Witch poisoned {n}.', { n: n.poison }]);
+    if (n.check) bits.push(['Seer checked {n}.', { n: n.check }]);
+    this.log(...bits);
     this.pending = deaths.sort((a, b) => a.seat - b.seat);
     this.night = null;
     this.phase = 'dawn';
@@ -195,7 +208,7 @@ export class Game {
     e.candidates = [...e.ran];
     if (e.candidates.length < 2 || e.ran.length === this.alive.length) return this.settleElection();
     const start = this.rand(0, e.candidates.length);
-    this.say(`${cap(seatList(e.candidates))} are running for sheriff.`);
+    this.say('{seats} are running for sheriff.', { seats: e.candidates });
     this.startTalk('elect', [...e.candidates.slice(start), ...e.candidates.slice(0, start)]);
   }
 
@@ -209,8 +222,8 @@ export class Game {
     if (seat) {
       this.sheriff = seat;
       this.badge = 'held';
-      this.say(`Number ${seat} is the sheriff.`);
-      this.log(`Number ${seat} became sheriff.`);
+      this.say('Number {n} is the sheriff.', { n: seat });
+      this.log(['Number {n} is the sheriff.', { n: seat }]);
     } else {
       this.badge = 'lost';
       this.say('There is no sheriff this game.');
@@ -224,7 +237,8 @@ export class Game {
     const d = this.pending;
     this.pending = [];
     this.lastDeaths = d.map((x) => x.seat);
-    this.say(d.length ? `Last night, ${seatList(this.lastDeaths)} died.` : 'It was a peaceful night. Nobody died.');
+    if (d.length) this.say('Last night, {seats} died.', { seats: this.lastDeaths });
+    else this.say('It was a peaceful night. Nobody died.');
     this.then = 'speech';
     if (!this.killAll(d, this.day === 1)) this.runQueue();
   }
@@ -235,7 +249,7 @@ export class Game {
       const p = this.p(seat);
       if (!p.alive) continue;
       p.alive = false;
-      this.log(`Number ${seat} died (${cause}).`);
+      this.log([DEATHS[cause], { n: seat }]);
       if (!['self-destruct', 'duel'].includes(cause)) {
         this.queue.push({ type: 'final', seat,
           canShoot: ['hunter', 'wolfKing'].includes(p.role) && cause !== 'poison' });
@@ -262,7 +276,7 @@ export class Game {
     this.phase = 'over';
     this.queue = [];
     const line = winner === 'wolf' ? 'The werewolves win.' : 'The village wins.';
-    this.log(line);
+    this.log([line]);
     this.say(`Game over. ${line}`);
     return true;
   }
@@ -272,9 +286,9 @@ export class Game {
     const s = this.queue[0];
     if (s) {
       this.phase = 'resolve';
-      if (s.type === 'final') this.say(`Number ${s.seat}, check your phone for your final action.`);
-      if (s.type === 'badge') this.say(`Number ${s.seat}, pass on the sheriff badge or tear it up.`);
-      if (s.type === 'words') this.say(`Number ${s.seat}, your last words, please.`);
+      if (s.type === 'final') this.say('Number {n}, check your phone for your final action.', { n: s.seat });
+      if (s.type === 'badge') this.say('Number {n}, pass on the sheriff badge or tear it up.', { n: s.seat });
+      if (s.type === 'words') this.say('Number {n}, your last words, please.', { n: s.seat });
       return;
     }
     if (this.then === 'speech') this.startSpeech();
@@ -287,8 +301,8 @@ export class Game {
   shoot(target) {
     const s = this.queue.shift();
     if (target) {
-      this.say(`Number ${s.seat} takes number ${target} with them.`);
-      this.log(`Number ${s.seat} shot number ${target}.`);
+      this.say('Number {n} takes number {t} with them.', { n: s.seat, t: target });
+      this.log(['Number {n} takes number {t} with them.', { n: s.seat, t: target }]);
       if (this.killAll([{ seat: target, cause: 'shot' }])) return;
     }
     this.runQueue();
@@ -298,7 +312,7 @@ export class Game {
     const from = this.sheriff;
     this.sheriff = target || null;
     this.badge = target ? 'held' : 'lost';
-    this.say(target ? `Number ${from} passes the badge to number ${target}.` : `Number ${from} tears up the badge.`);
+    this.say(target ? 'Number {n} passes the badge to number {t}.' : 'Number {n} tears up the badge.', { n: from, t: target });
     this.doneQueue();
   }
 
@@ -306,7 +320,7 @@ export class Game {
   startSpeech() {
     if (this.sheriff) {
       this.phase = 'direction';
-      this.say(`Sheriff, number ${this.sheriff}, choose who speaks first.`);
+      this.say('Sheriff, number {n}, choose who speaks first.', { n: this.sheriff });
       return;
     }
     const seats = this.aliveSeats();
@@ -331,7 +345,7 @@ export class Game {
   }
 
   get speaker() { return this.phase === 'talk' ? this.talk.order[this.talk.i] : null; }
-  announceSpeaker() { this.say(`Number ${this.speaker}, please speak.`); }
+  announceSpeaker() { this.say('Number {n}, please speak.', { n: this.speaker }); }
 
   nextSpeaker() {
     this.bump();
@@ -372,11 +386,11 @@ export class Game {
     this.lastVote = { mode: v.mode, round: v.round, tally,
       votes: v.voters.map((s) => ({ seat: s, target: v.votes[s] || 0 })) };
     this.vote = null;
-    this.log(`${v.mode === 'sheriff' ? 'Sheriff vote' : 'Vote'}: ${Object.entries(tally)
-      .map(([t, c]) => `number ${t} got ${c}`).join(', ') || 'nobody voted'}.`);
+    const counts = Object.entries(tally).map(([n, c]) => ['number {n} got {c}.', { n, c }]);
+    this.log([v.mode === 'sheriff' ? 'Sheriff vote:' : 'Vote:'], ...(counts.length ? counts : [['nobody voted.']]));
     if (top.length > 1 && v.round === 1) {
       if (v.mode === 'sheriff') this.election.candidates = top;
-      this.say(`It is a tie between ${seatList(top)}.`);
+      this.say('It is a tie between {seats}.', { seats: top });
       return this.startTalk(v.mode === 'sheriff' ? 'elect2' : 'pk', top);
     }
     const winner = top.length === 1 ? top[0] : null;
@@ -390,12 +404,12 @@ export class Game {
     if (p.role === 'idiot') {
       p.revealed = true;
       p.canVote = false;
-      this.say(`Number ${winner} is the idiot and survives, but can no longer vote.`);
-      this.log(`Number ${winner} revealed the idiot and survived the vote.`);
+      this.say('Number {n} is the idiot and survives, but can no longer vote.', { n: winner });
+      this.log(['Number {n} revealed the idiot and survived the vote.', { n: winner }]);
       if (this.sheriff === winner) this.queue.push({ type: 'badge', seat: winner });
       return this.runQueue();
     }
-    this.say(`Number ${winner} is voted out.`);
+    this.say('Number {n} is voted out.', { n: winner });
     if (!this.killAll([{ seat: winner, cause: 'voted out' }], true)) this.runQueue();
   }
 
@@ -403,18 +417,17 @@ export class Game {
   selfDestruct(p, target) {
     this.then = 'dusk';
     const deaths = [...this.pending, { seat: p.seat, cause: 'self-destruct' }];
-    let line = this.pending.length ? `Last night, ${seatList(this.pending.map((d) => d.seat))} died. ` : '';
-    line += `Number ${p.seat} is a werewolf and self-destructs.`;
+    if (this.pending.length) this.say('Last night, {seats} died.', { seats: this.pending.map((d) => d.seat) });
+    this.say('Number {n} is a werewolf and self-destructs.', { n: p.seat });
     if (target) {
-      deaths.push({ seat: target, cause: 'taken by the White Wolf King' });
-      line += ` Number ${target} goes with them.`;
+      deaths.push({ seat: target, cause: 'whiteWolfKing' });
+      this.say('Number {t} goes with them.', { t: target });
     }
-    if (this.election) { this.election = null; this.badge = 'lost'; line += ' The badge is lost.'; }
+    if (this.election) { this.election = null; this.badge = 'lost'; this.say('The badge is lost.'); }
     const words = this.pending.map((d) => d.seat).filter((s) => s !== p.seat);
     this.pending = [];
     this.talk = null;
     p.revealed = true;
-    this.say(line);
     const over = this.killAll(deaths);
     if (over) return;
     for (const seat of words) this.queue.push({ type: 'words', seat });
@@ -427,8 +440,8 @@ export class Game {
     const t = this.p(target);
     const hit = isWolf(t.role);
     if (hit) t.revealed = true;
-    this.say(hit ? `The knight, number ${p.seat}, duels number ${target}. Number ${target} is a werewolf and dies.`
-      : `The knight, number ${p.seat}, duels number ${target}, who is not a werewolf. The knight dies.`);
+    this.say(hit ? 'The knight, number {n}, duels number {t}. Number {t} is a werewolf and dies.'
+      : 'The knight, number {n}, duels number {t}, who is not a werewolf. The knight dies.', { n: p.seat, t: target });
     this.then = hit ? 'dusk' : 'resume';
     if (hit) this.talk = null;
     if (!this.killAll([{ seat: hit ? target : p.seat, cause: 'duel' }])) this.runQueue();
@@ -456,13 +469,13 @@ export class Game {
   nextLabel() {
     switch (this.phase) {
       case 'deal': { const n = this.players.filter((p) => !p.ready).length;
-        return n ? `Start the night (${n} not ready)` : 'Start the night'; }
-      case 'dusk': return 'Start the night';
-      case 'signup': return 'Close sign-up';
-      case 'direction': return 'Choose for the sheriff';
-      case 'talk': return 'Next speaker';
-      case 'vote': return 'Close the vote now';
-      case 'resolve': return this.queue[0].type === 'words' ? 'End last words' : 'Skip this step';
+        return n ? ['Start the night ({n} not ready)', { n }] : ['Start the night']; }
+      case 'dusk': return ['Start the night'];
+      case 'signup': return ['Close sign-up'];
+      case 'direction': return ['Choose for the sheriff'];
+      case 'talk': return ['Next speaker'];
+      case 'vote': return ['Close the vote now'];
+      case 'resolve': return [this.queue[0].type === 'words' ? 'End last words' : 'Skip this step'];
       default: return null;
     }
   }
@@ -533,7 +546,7 @@ export class Game {
         this.election.candidates = this.election.candidates.filter((s) => s !== seat);
         t.order.splice(idx, 1);
         this.bump();
-        this.say(`Number ${seat} withdraws.`);
+        this.say('Number {n} withdraws.', { n: seat });
         if (this.election.candidates.length < 2) { this.talk = null; this.settleElection(); }
         else if (idx < t.i) t.i--;
         else if (idx === t.i) { if (t.i >= t.order.length) this.endTalk(); else this.announceSpeaker(); }

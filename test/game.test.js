@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Game } from '../server/game.js';
+import { readFileSync } from 'node:fs';
+import { write, writeAll, missing, roleName, roleText, boardName } from '../public/i18n.js';
 import { BOARDS, ROLES, findBoard, isWolf } from '../public/werewolf.js';
 
 // A clock the test moves by hand.
@@ -16,7 +18,7 @@ function make(boardId, { roles, sheriff = false, selfSave = 'first', rand } = {}
   const size = Object.values(board.roles).reduce((a, b) => a + b);
   const timers = clock();
   const said = [];
-  const g = new Game({ board, settings: { sheriff, selfSave, nightSeconds: 45 }, timers, onSay: (t) => said.push(t),
+  const g = new Game({ board, settings: { sheriff, selfSave, nightSeconds: 45 }, timers, onSay: (lines) => said.push(writeAll('en', lines)),
     rand: rand || ((a, b) => a + Math.floor(Math.random() * (b - a))),
     seats: Array.from({ length: size }, (_, i) => ({ name: `P${i + 1}` })) });
   if (roles) roles.forEach((r, i) => { g.players[i].role = r; });
@@ -252,16 +254,20 @@ test('random games on every board always finish', () => {
       assert.ok(++moves < 5000, `${b.id} stuck in ${t.g.phase}`);
       const { seat } = pick(t.g.players);
       const v = t.g.view(seat);
+      if (v.next) write('zh', v.next);
+      assert.doesNotMatch(writeAll('zh', v.caption), /[A-Za-z{}]|undefined/);
       if (v.prompt) assert.ok(answer(t, seat, v.prompt), `${b.id}: refused ${v.prompt.kind}`);
       else if (Math.random() < 0.02 && v.me.powers.selfDestruct) t.act(seat, 'selfDestruct', v.me.role === 'whiteWolfKing' ? pick(t.g.aliveSeats()) : undefined);
       else if (Math.random() < 0.05 && v.me.powers.duel) t.act(seat, 'duel', pick(t.g.aliveSeats()));
       else if (Math.random() < 0.1) { if (t.timers.busy) t.timers.tick(); else t.g.next(); }
     }
     assert.equal(t.timers.busy, false);
+    for (const x of t.g.history) assert.doesNotMatch(writeAll('zh', x.text), /[A-Za-z{}]|undefined/);
     wins[t.g.winner]++;
     if (t.g.winner === 'good') assert.ok(!t.g.alive.some((p) => isWolf(p.role)));
   }
   assert.ok(wins.wolf && wins.good);
+  assert.deepEqual([...missing], [], 'every line has a Chinese version');
 });
 
 test('a game saved at any moment continues the same way in a new process', () => {
@@ -280,4 +286,19 @@ test('a game saved at any moment continues the same way in a new process', () =>
     else if (g.phase === 'vote') g.act(g.vote.voters[0], { type: 'vote', target: g.vote.targets[0], step: g.stepId }) && g.next();
     else g.next();
   }
+});
+
+test('Chinese covers every screen text, role and board', () => {
+  for (const [id, r] of Object.entries(ROLES)) for (const f of [roleName, roleText]) assert.match(f('zh', id, r), /\p{Script=Han}/u);
+  for (const b of Object.values(BOARDS).flat()) assert.match(boardName('zh', b), /\p{Script=Han}/u);
+  missing.clear();
+  const code = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  const texts = [...code.matchAll(/'((?:[^'\\\n]|\\.)*)'/g)].map((m) => m[1].replaceAll("\\'", "'"));
+  // Sentences and labels start with a capital letter or hold a {parameter}.
+  for (const s of texts.filter((x) => /^[A-Z][a-z]+( |$|[.:?])|\{\w+\}/.test(x))) write('zh', [s]);
+  assert.deepEqual([...missing].filter((s) => s !== 'AbortError'), []);
+  assert.deepEqual(code.match(/`[A-Z][a-z]+ [^`]*`/g), null, 'text must go through t()');
+  assert.equal(write('zh', ['Last night, {seats} died.', { seats: [3, 7] }]), '昨晚，3号和7号死亡。');
+  assert.equal(write('en', ['{seats} are running for sheriff.', { seats: [1, 2, 3] }]), 'Number 1, number 2 and number 3 are running for sheriff.');
+  assert.equal(writeAll('zh', ['An old saved sentence.']), 'An old saved sentence.');
 });
