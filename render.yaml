@@ -1,0 +1,23 @@
+# Deploys the game on Render's free plan. Nothing else in the project depends on Render.
+services:
+  - type: web
+    name: board-card-game-hall
+    runtime: node
+    plan: free
+    region: oregon # keep both regions the same; pick the one closest to you before the first deploy
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: board-card-game-hall-rooms
+          property: connectionString
+  # Holds copies of open rooms, so a game continues after the web service restarts.
+  - type: keyvalue
+    name: board-card-game-hall-rooms
+    plan: free
+    region: oregon
+    maxmemoryPolicy: noeviction
+    ipAllowList: [] # private network only
