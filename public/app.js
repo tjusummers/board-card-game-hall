@@ -1,4 +1,6 @@
-import { ROLES, BOARDS, SIZES, findBoard, isWolf } from './werewolf.js';
+import { ROLES, isWolf } from './werewolf.js';
+import { GAMES, findBoard } from './games.js';
+import { avalonView } from './avalon-view.js';
 import { icon } from './icons.js';
 import { LANGS, write, writeAll, roleName, roleText, boardName } from './i18n.js';
 
@@ -36,7 +38,7 @@ function langButton() {
 const button = (label, onclick, cls = '', extra = {}) => h('button', { type: 'button', class: cls, onclick, ...extra }, label);
 
 // ---- connection ----
-let ws, state = null, joined = null, retry = 0, failed = null, creating = false, receivedAt = 0, version = null;
+let ws, state = null, joined = null, retry = 0, failed = null, creating = null, receivedAt = 0, version = null;
 const roomCode = () => location.pathname.match(/^\/r\/([A-Za-z]{4})$/)?.[1].toUpperCase();
 const send = (msg) => { if (ws?.readyState === 1) ws.send(JSON.stringify(msg)); };
 const act = (type, target) => send({ t: 'act', type, target, step: state.game.step });
@@ -49,7 +51,7 @@ function connect() {
   ws.onopen = () => {
     retry = 0;
     net.hidden = true;
-    send(creating ? { t: 'create' } : { t: 'join', code, token: store.get(`room-${code}`) });
+    send(creating ? { t: 'create', kind: creating } : { t: 'join', code, token: store.get(`room-${code}`) });
   };
   ws.onmessage = (e) => {
     const msg = JSON.parse(e.data);
@@ -59,7 +61,7 @@ function connect() {
       joined = msg;
       failed = null;
       store.set(`room-${msg.code}`, msg.token);
-      if (creating) { creating = false; history.pushState(null, '', `/r/${msg.code}`); }
+      if (creating) { creating = null; history.pushState(null, '', `/r/${msg.code}`); }
       const name = store.get('name');
       if (name) send({ t: 'name', name });
     } else if (msg.t === 'state') {
@@ -70,7 +72,7 @@ function connect() {
       if (voiceOn()) speak(writeAll(lang, msg.lines));
     } else if (msg.t === 'error') {
       failed = msg.error;
-      creating = false;
+      creating = null;
       ws.onclose = null;
       ws.close();
       render();
@@ -139,13 +141,13 @@ function render() {
   document.body.className = night ? 'night' : '';
   document.querySelector('meta[name=theme-color]').content = night ? '#0b0f14' : '#e9e4d4';
   document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
-  document.title = t('Werewolf');
+  document.title = t(state ? GAMES[state.kind].name : 'Game Hall');
   net.textContent = t('Reconnecting…');
   // Keep the name being typed when someone else's action redraws the page.
   const typing = document.activeElement?.id === 'name' ? document.activeElement.value : null;
   const scroll = scrollY;
   app.replaceChildren(...[failed || !roomCode() ? home() : !state ? h('p', { class: 'center' }, t('Opening the room…'))
-    : !state.name || editingName ? nameForm() : state.game ? game() : lobby()].flat(9).filter(Boolean));
+    : !state.name || editingName ? nameForm() : state.game ? (state.kind === 'avalon' ? avalon() : game()) : lobby()].flat(9).filter(Boolean));
   if (typing !== null) { const i = document.getElementById('name'); if (i) { i.value = typing; i.focus(); } }
   scrollTo(0, scroll);
 }
@@ -159,13 +161,16 @@ function home() {
     if (/^[A-Z]{4}$/.test(code)) location.href = `/r/${code}`;
   };
   return h('section', { class: 'home' }, langButton(),
-    h('div', { class: 'moon', svg: icon('werewolf') }),
-    h('h1', null, t('Werewolf')),
-    h('p', null, t('For 9 to 12 friends in one room. Everyone plays on their own phone, and the game is the judge.')),
+    h('h1', null, t('Game Hall')),
+    h('p', null, t('For friends in one room. Everyone plays on their own phone, and the game is the judge.')),
     failed === 'missing' && h('p', { class: 'alert' }, t('That room is not open any more. Check the code, or create a new room.')),
     failed === 'full' && h('p', { class: 'alert' }, t('That room is full.')),
     failed === 'busy' && h('p', { class: 'alert' }, t('Too many rooms are open right now. Try again later.')),
-    button(t('Create a room'), () => { failed = null; creating = true; history.replaceState(null, '', '/'); connect(); }, 'primary'),
+    h('h2', null, t('Create a room')),
+    h('div', { class: 'games' }, Object.entries(GAMES).map(([kind, g]) => button(
+      [h('span', { class: 'moon', svg: icon(g.ICON) }), h('span', null, h('b', null, t(g.name)), h('small', null, t(g.about)))],
+      () => { if (creating) return; failed = null; creating = kind; history.replaceState(null, '', '/'); connect(); }, 'game'))),
+    h('h2', null, t('Join a room')),
     h('form', { class: 'row', onsubmit: open },
       h('input', { name: 'code', maxlength: 4, placeholder: t('Room code'), 'aria-label': t('Room code'), autocapitalize: 'characters', autocomplete: 'off' }),
       h('button', { type: 'submit' }, t('Join'))));
@@ -196,7 +201,7 @@ function shareLink() {
 
 async function share() {
   const url = shareLink();
-  if (navigator.share) { try { await navigator.share({ title: t('Werewolf'), text: t('Join room {code}', { code: state.code }), url }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  if (navigator.share) { try { await navigator.share({ title: t(GAMES[state.kind].name), text: t('Join room {code}', { code: state.code }), url }); return; } catch (e) { if (e.name === 'AbortError') return; } }
   try { await navigator.clipboard.writeText(url); } catch {
     const t = h('textarea', { value: url });
     document.body.append(t); t.select(); document.execCommand('copy'); t.remove();
@@ -215,7 +220,7 @@ function qr(text) {
 function lobby() {
   const s = state;
   const filled = s.seats.filter(Boolean).length;
-  const b = findBoard(s.board);
+  const b = findBoard(s.kind, s.board);
   return [
     h('header', { class: 'top' }, h('h1', null, t('Room {code}', { code: s.code })), langButton(),
       button(s.name, () => { editingName = true; render(); }, 'quiet', { 'aria-label': t('Change your name, {name}', { name: s.name }) })),
@@ -237,14 +242,15 @@ function lobby() {
       button(s.practice ? t('Remove computer players') : t('Practice with computer players'), () => send({ t: 'bots', on: !s.practice })),
       !s.practice && h('p', { class: 'sub' }, t('Computer players take the empty seats, so you can try the game alone or with a few friends.'))],
     s.practice && s.seat && wishRow(b),
-    h('h2', null, t('{n} players: {board}', { n: s.size, board: boardName(lang, b) })),
+    h('h2', null, t('{game}, {n} players: {board}', { game: t(GAMES[s.kind].name), n: s.size, board: boardName(lang, b) })),
     roleRow(b),
-    h('p', { class: 'sub' }, rulesLine(s.settings)),
+    h('p', { class: 'sub' }, rulesLine(s)),
     s.isHost ? hostSetup() : h('p', { class: 'wait' }, filled === s.size ? t('Everyone is seated. Waiting for the host to start.') : t('The host starts the game when every number is taken.')),
   ];
 }
 
 function wishRow(b) {
+  const { ROLES } = GAMES[state.kind];
   const options = [[null, t('Random')], ...Object.keys(b.roles).map((r) => [r, roleName(lang, r, ROLES[r])])];
   const wish = b.roles[state.wish] ? state.wish : null;
   return h('fieldset', null, h('legend', null, t('Your role in this practice game')),
@@ -252,22 +258,28 @@ function wishRow(b) {
 }
 
 const SELF_SAVE = { first: 'The witch can save herself on the first night only.', never: 'The witch can never save herself.', always: 'The witch can save herself on any night.' };
-const rulesLine = (o) => writeAll(lang, [[o.sheriff ? 'With sheriff.' : 'No sheriff.'], [SELF_SAVE[o.selfSave]], ['Up to {n} seconds for each night action.', { n: o.nightSeconds }]]);
-const roleRow = (b) => h('ul', { class: 'roles' }, Object.entries(b.roles).map(([r, n]) =>
-  h('li', { class: ROLES[r].team }, h('span', { svg: icon(r) }), h('span', null, `${roleName(lang, r, ROLES[r])}${n > 1 ? ` × ${n}` : ''}`))));
+const werewolfRules = (o) => [[o.sheriff ? 'With sheriff.' : 'No sheriff.'], [SELF_SAVE[o.selfSave]], ['Up to {n} seconds for each night action.', { n: o.nightSeconds }]];
+const rulesLine = (s) => writeAll(lang, s.kind === 'avalon' ? avalon.rules(s) : werewolfRules(s.settings));
+const roleRow = (b) => h('ul', { class: 'roles' }, Object.entries(b.roles).map(([r, n]) => {
+  const role = GAMES[state.kind].ROLES[r];
+  return h('li', { class: role.team }, h('span', { svg: icon(r) }), h('span', null, `${roleName(lang, r, role)}${n > 1 ? ` × ${n}` : ''}`));
+}));
 
 function hostSetup() {
   const s = state;
   const o = s.settings;
+  const { SIZES, BOARDS, allowed } = GAMES[s.kind];
   const setup = (patch) => send({ t: 'setup', ...patch });
   const choice = (label, options, value, key) => h('fieldset', null, h('legend', null, label),
     h('div', { class: 'choices' }, options.map(([v, text]) => button(text, () => setup({ [key]: v }), v === value ? 'on' : '', { 'aria-pressed': String(v === value) }))));
   const missing = s.seats.filter((x) => !x).length;
   return [
     h('section', { class: 'setup' },
+      choice(t('Game'), Object.entries(GAMES).map(([k, g]) => [k, t(g.name)]), s.kind, 'kind'),
       choice(t('Players'), SIZES.map((n) => [n, n]), s.size, 'size'),
       choice(t('Roles'), BOARDS[s.size].map((b) => [b.id, boardName(lang, b)]), s.board, 'board'),
-      h('details', { open: setupOpen, ontoggle: (e) => { setupOpen = e.target.open; } }, h('summary', null, t('More rules')),
+      s.kind === 'avalon' && allowed(s.size).lady.length > 1 && choice(t('Lady of the Lake'), [[true, t('Yes')], [false, t('No')]], o.lady, 'lady'),
+      s.kind === 'werewolf' && h('details', { open: setupOpen, ontoggle: (e) => { setupOpen = e.target.open; } }, h('summary', null, t('More rules')),
         choice(t('Sheriff'), [[true, t('Yes')], [false, t('No')]], o.sheriff, 'sheriff'),
         choice(t('Witch can save herself'), [['first', t('First night')], ['always', t('Any night')], ['never', t('Never')]], o.selfSave, 'selfSave'),
         choice(t('Seconds for each night action'), [30, 45, 60, 90].map((n) => [n, n]), o.nightSeconds, 'nightSeconds')),
@@ -313,11 +325,20 @@ function game() {
     me && myCard(me),
     table(),
     g.lastVote && voteResult(g.lastVote),
+    footer(),
+  ];
+}
+
+// What every game shows below its table: language, judge settings, and the host's button.
+function footer() {
+  const g = state.game;
+  const next = () => { stayAwake(); send({ t: 'next', step: g.step }); };
+  return [
     langButton(),
     voiceOn() || state.isHost ? h('details', { class: 'setup' }, h('summary', null, t('Judge settings')), voiceRow(),
       state.isHost && button(t('End this game'), () => { if (ui.power === 'end') send({ t: 'lobby' }); else set({ power: 'end' }); }, 'danger')) : null,
     ui.power === 'end' && confirmBox(t('End the game and return everyone to the lobby?'), () => send({ t: 'lobby' })),
-    state.isHost && g.next && h('div', { class: 'bar' }, button(write(lang, g.next), () => { stayAwake(); send({ t: 'next', step: g.step }); }, 'primary')),
+    state.isHost && g.next && h('div', { class: 'bar' }, ui.power === 'next' ? confirmBox(write(lang, g.nextWarning), next) : button(write(lang, g.next), g.nextWarning ? () => set({ power: 'next' }) : next, g.nextWarning ? '' : 'primary')),
   ];
 }
 
@@ -334,7 +355,7 @@ function table() {
 }
 
 function cardFace(role) {
-  const r = ROLES[role];
+  const r = GAMES[state.kind].ROLES[role];
   return h('div', { class: `card ${r.team}` }, h('div', { class: 'art', svg: icon(role) }), h('h2', null, roleName(lang, role, r)), h('p', null, roleText(lang, role, r)));
 }
 
@@ -372,9 +393,11 @@ function picker(targets, onpick = (seat) => set({ pick: seat }), selected = ui.p
     () => onpick(p.seat), `seat ${selected === p.seat ? 'on' : ''}`, { 'aria-pressed': String(selected === p.seat) }))));
 }
 
+const promptBox = (p, title, ...kids) => h('section', { class: 'prompt' }, h('h2', null, title), kids,
+  p.left !== undefined && h('div', { class: 'timer' }, h('i', { style: `animation-duration:${p.total}ms;animation-delay:${p.left - p.total - (Date.now() - receivedAt)}ms` })));
+
 function promptPanel(p) {
-  const panel = (title, ...kids) => h('section', { class: 'prompt' }, h('h2', null, title), kids,
-    p.left !== undefined && h('div', { class: 'timer' }, h('i', { style: `animation-duration:${p.total}ms;animation-delay:${p.left - p.total - (Date.now() - receivedAt)}ms` })));
+  const panel = (title, ...kids) => promptBox(p, title, ...kids);
   const confirm = (label, type) => button(label, () => act(type, ui.pick), 'primary', { disabled: !ui.pick });
 
   switch (p.kind) {
@@ -450,10 +473,14 @@ function over() {
       h('span', { class: 'num' }, p.seat), h('span', { svg: icon(p.role) }), h('span', { class: 'who' }, p.name), h('span', null, roleName(lang, p.role, ROLES[p.role]))))),
     h('details', { class: 'result', open: true }, h('summary', null, t('What happened')),
       h('ol', { class: 'plain' }, g.history.map((x) => h('li', null, h('b', null, t(x.night ? 'Night {n} ' : 'Day {n} ', { n: x.day })), writeAll(lang, x.text))))),
-    state.isHost ? h('div', { class: 'bar' }, button(t('Back to the room'), () => send({ t: 'lobby' }), 'primary'))
-      : h('p', { class: 'wait' }, t('The host can take everyone back to the room for another game.')),
+    backToRoom(),
   ];
 }
+const backToRoom = () => (state.isHost ? h('div', { class: 'bar' }, button(t('Back to the room'), () => send({ t: 'lobby' }), 'primary'))
+  : h('p', { class: 'wait' }, t('The host can take everyone back to the room for another game.')));
+
+const avalon = avalonView({ h, button, t, act, set, promptBox, cardFace, footer, backToRoom,
+  comma, state: () => state, ui: () => ui, lang: () => lang });
 
 addEventListener('pointerdown', () => { if (state?.game) { stayAwake(); prime(); } });
 render();

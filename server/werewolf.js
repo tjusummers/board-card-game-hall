@@ -1,8 +1,7 @@
 // One game of Werewolf. The server is the judge: this class holds every secret
 // and view() decides what each phone is allowed to know.
-import { randomInt } from 'node:crypto';
 import { ROLES, isWolf } from '../public/werewolf.js';
-import { write } from '../public/i18n.js';
+import { Judge } from './judge.js';
 
 const STEP_LINES = {
   guard: ['Guard, open your eyes. Choose someone to protect.', 'Guard, close your eyes.'],
@@ -22,36 +21,13 @@ const DEATHS = {
   whiteWolfKing: 'Number {n} was taken by the White Wolf King.',
 };
 
-// Long enough for the slower of the two languages, since any phone may be the one speaking.
-const speechMs = (line) => 900 + Math.max(write('en', line).length * 75, write('zh', line).length * 230);
-
-export class Game {
-  constructor({ board, settings, seats, wishes = [], onChange = () => {}, onSay = () => {}, rand = randomInt,
-    timers = { set: setTimeout, clear: clearTimeout, now: Date.now }, speed = 1 }) {
-    Object.assign(this, { board, settings, onChange, onSay, rand, timers, speed });
-    const deck = Object.entries(board.roles).flatMap(([r, n]) => Array(n).fill(r));
-    if (deck.length !== seats.length) throw new Error('Seat count does not match the board');
-    for (let i = deck.length - 1; i > 0; i--) {
-      const j = rand(0, i + 1);
-      [deck[i], deck[j]] = [deck[j], deck[i]];
-    }
-    // Practice games let people ask for a role. When two want the same card, the lower seat gets it.
-    const given = new Set();
-    wishes.forEach((role, seat) => {
-      const from = role ? deck.findIndex((r, i) => r === role && !given.has(i)) : -1;
-      if (from < 0) return;
-      [deck[seat], deck[from]] = [deck[from], deck[seat]];
-      given.add(seat);
-    });
-    this.players = seats.map((s, i) => ({ seat: i + 1, name: s.name, role: deck[i],
-      alive: true, canVote: true, revealed: false, ready: false }));
-    this.phase = 'deal';
+export class Werewolf extends Judge {
+  constructor(options) {
+    super(options);
+    for (const p of this.players) Object.assign(p, { alive: true, canVote: true, revealed: false });
     this.day = 0;
-    this.stepId = 1;
-    this.caption = [];
-    this.fresh = true;
     this.sheriff = null;
-    this.badge = settings.sheriff ? 'open' : 'off'; // open, held, lost, off
+    this.badge = this.settings.sheriff ? 'open' : 'off'; // open, held, lost, off
     this.potions = { antidote: true, poison: true };
     this.lastGuard = null;
     this.checks = [];
@@ -59,35 +35,14 @@ export class Game {
     this.pending = [];
     this.queue = [];
     this.then = null;
-    this.history = [];
     this.lastVote = null;
     this.say('Everyone, look at your role card in secret.');
   }
 
   // ---- helpers ----
-  p(seat) { return this.players[seat - 1]; }
   get alive() { return this.players.filter((p) => p.alive); }
   aliveSeats() { return this.alive.map((p) => p.seat); }
-  // Lines spoken in response to one event are shown together as one caption.
-  // Nothing here is a finished sentence: phones write each line in their own language.
-  say(template, params) {
-    const line = [template, params];
-    this.caption = this.fresh ? [line] : [...this.caption, line];
-    this.fresh = false;
-    this.onSay([line]);
-    return speechMs(line);
-  }
   log(...lines) { this.history.push({ day: this.day, night: this.phase === 'night', text: lines }); }
-  bump() { this.stepId++; }
-  // Every timer runs tick(), which works out what is due from the state alone.
-  // That is what lets a saved game carry on in a new process.
-  after(ms) {
-    this.timers.clear(this.timer);
-    this.stepMs = ms * this.speed;
-    this.deadline = this.timers.now() + this.stepMs;
-    this.timer = this.timers.set(() => { this.timer = null; this.fresh = true; this.tick(); this.onChange(); }, ms * this.speed);
-  }
-  stop() { this.timers.clear(this.timer); this.timer = null; }
 
   tick() {
     if (this.phase === 'dawn') return this.badge === 'open' ? this.startSignup() : this.announceDeaths();
@@ -96,24 +51,6 @@ export class Game {
     if (n.stage === 'closed') this.openStep(n.i + 1);
     else if (n.stage === 'open' && this.actors(n.steps[n.i]).length) this.timeoutStep();
     else this.closeStep();
-  }
-
-  // ---- saving and restoring ----
-  save() {
-    const { onChange, onSay, rand, timers, timer, speed, ...data } = this;
-    return data;
-  }
-  static restore(data, { onChange, onSay, speed = 1, rand = randomInt,
-    timers = { set: setTimeout, clear: clearTimeout, now: Date.now } }) {
-    // Games saved before the Chinese version hold the caption as one sentence.
-    data.caption = [data.caption].flat();
-    return Object.assign(Object.create(Game.prototype), data, { onChange, onSay, speed, rand, timers, timer: null });
-  }
-  // Repeats the judge's last line and restarts the clock that the old process was running.
-  resume() {
-    if (this.timer) return;
-    this.onSay(this.caption);
-    if (['night', 'dawn'].includes(this.phase)) this.after(this.stepMs / this.speed);
   }
 
   // ---- night ----
@@ -476,8 +413,7 @@ export class Game {
 
   nextLabel() {
     switch (this.phase) {
-      case 'deal': { const n = this.players.filter((p) => !p.ready).length;
-        return n ? ['Start the night ({n} not ready)', { n }] : ['Start the night']; }
+      case 'deal': return this.startLabel();
       case 'dusk': return ['Start the night'];
       case 'signup': return ['Close sign-up'];
       case 'direction': return ['Choose for the sheriff'];
@@ -650,7 +586,7 @@ export class Game {
       const n = this.night;
       const step = n.steps[n.i];
       if (n.stage !== 'open' || !this.actors(step).includes(me)) return null;
-      const left = { left: Math.max(0, this.deadline - this.timers.now()), total: this.stepMs };
+      const left = this.timeLeft();
       if (step === 'guard') return { kind: 'guard', targets: alive.filter((s) => s !== this.lastGuard), last: this.lastGuard, ...left };
       if (step === 'wolves') return { kind: 'wolves', targets: alive, picks: n.picks, agreed: this.wolvesAgreed(), ...left };
       if (step === 'witch') return { kind: 'witch', knows: this.potions.antidote, victim: this.potions.antidote ? n.kill : null,

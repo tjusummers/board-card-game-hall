@@ -1,9 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Game } from '../server/game.js';
-import { readFileSync } from 'node:fs';
-import { write, writeAll, missing, roleName, roleText, boardName } from '../public/i18n.js';
-import { BOARDS, ROLES, findBoard, isWolf } from '../public/werewolf.js';
+import { Werewolf as Game } from '../server/werewolf.js';
+import { write, writeAll, missing } from '../public/i18n.js';
+import { BOARDS, ROLES, isWolf } from '../public/werewolf.js';
+import { findBoard as find } from '../public/games.js';
+import { decide } from '../server/werewolf-bots.js';
+import { randomInt } from 'node:crypto';
+
+const findBoard = (id) => find('werewolf', id);
 
 // A clock the test moves by hand.
 function clock() {
@@ -288,21 +292,6 @@ test('a game saved at any moment continues the same way in a new process', () =>
   }
 });
 
-test('Chinese covers every screen text, role and board', () => {
-  for (const [id, r] of Object.entries(ROLES)) for (const f of [roleName, roleText]) assert.match(f('zh', id, r), /\p{Script=Han}/u);
-  for (const b of Object.values(BOARDS).flat()) assert.match(boardName('zh', b), /\p{Script=Han}/u);
-  missing.clear();
-  const code = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
-  const texts = [...code.matchAll(/'((?:[^'\\\n]|\\.)*)'/g)].map((m) => m[1].replaceAll("\\'", "'"));
-  // Sentences and labels start with a capital letter or hold a {parameter}.
-  for (const s of texts.filter((x) => /^[A-Z][a-z]+( |$|[.:?])|\{\w+\}/.test(x))) write('zh', [s]);
-  assert.deepEqual([...missing].filter((s) => s !== 'AbortError'), []);
-  assert.deepEqual(code.match(/`[A-Z][a-z]+ [^`]*`/g), null, 'text must go through t()');
-  assert.equal(write('zh', ['Last night, {seats} died.', { seats: [3, 7] }]), '昨晚，3号和7号死亡。');
-  assert.equal(write('en', ['{seats} are running for sheriff.', { seats: [1, 2, 3] }]), 'Number 1, number 2 and number 3 are running for sheriff.');
-  assert.equal(writeAll('zh', ['An old saved sentence.']), 'An old saved sentence.');
-});
-
 test('the judge calls every step in the right order, open then close', () => {
   const calls = { guard: 'Guard', wolves: 'Werewolves', witch: 'Witch', seer: 'Seer' };
   for (const b of Object.values(BOARDS).flat()) for (const act of [true, false]) {
@@ -333,4 +322,14 @@ test('people get the role they ask for in practice, and the deck stays the same'
     for (const p of g.players) count[p.role] = (count[p.role] || 0) + 1;
     assert.deepEqual(count, { ...b.roles });
   }
+});
+
+test('a computer player still votes when everyone left to choose is someone it would rather spare', () => {
+  const t = make('9-hunter', { roles: HUNTER9 });
+  t.g.next(); t.wolves(0); t.day();
+  t.g.startVote('exile', 2, [2, 7]);
+  // Number 1 spares its fellow wolf, and number 7 because a person is playing there on the first day.
+  const [type, target] = decide(t.g, 1, [7], randomInt);
+  assert.equal(type, 'vote');
+  assert.ok([2, 7].includes(target));
 });

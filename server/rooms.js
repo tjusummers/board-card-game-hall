@@ -1,8 +1,12 @@
 // Rooms: who is here, who sits where, and which game they are playing.
 import { randomBytes, randomInt } from 'node:crypto';
-import { BOARDS, ROLES, SIZES, findBoard, defaultSheriff } from '../public/werewolf.js';
-import { Game } from './game.js';
-import { TOGETHER, decide } from './bots.js';
+import { GAMES, findBoard } from '../public/games.js';
+import { Werewolf } from './werewolf.js';
+import { Avalon } from './avalon.js';
+import * as werewolfBots from './werewolf-bots.js';
+import * as avalonBots from './avalon-bots.js';
+
+const ENGINES = { werewolf: { Game: Werewolf, bots: werewolfBots }, avalon: { Game: Avalon, bots: avalonBots } };
 
 const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ';
 const MAX_ROOMS = 500;
@@ -12,29 +16,28 @@ const id = (n) => randomBytes(n).toString('base64url');
 const cleanName = (s) => [...String(s ?? '').replace(/[\p{C}\s]+/gu, ' ').trim()].slice(0, 14).join('');
 
 export class Room {
-  constructor(code, options) {
+  constructor(code, options, kind = 'werewolf') {
     this.code = code;
     this.options = options;
     this.people = new Map(); // token -> person
-    this.size = 9;
-    this.board = BOARDS[9][0].id;
-    this.settings = { sheriff: false, selfSave: 'first', nightSeconds: 45 };
-    this.seats = Array(9).fill(null); // tokens
+    this.seats = []; // tokens
+    this.setKind(kind);
     this.game = null;
     this.gameSeats = null;
     this.emptySince = Date.now();
   }
 
   save() {
-    return { host: this.host, size: this.size, board: this.board, settings: this.settings, seats: this.seats,
+    return { kind: this.kind, host: this.host, size: this.size, board: this.board, settings: this.settings, seats: this.seats,
       gameSeats: this.gameSeats, game: this.game?.save() ?? null,
       people: [...this.people.values()].map(({ token, id, name, bot, wish }) => ({ token, id, name, bot, wish })) };
   }
 
   static restore(code, options, { people, game, ...data }) {
+    // Rooms saved before there was a second game have no kind, and keep the default.
     const room = Object.assign(new Room(code, options), data);
     for (const p of people) room.people.set(p.token, { ...p, sends: new Set() });
-    if (game) room.game = Game.restore(game, room.gameHooks());
+    if (game) room.game = ENGINES[room.kind].Game.restore(game, room.gameHooks());
     room.waiting = !!game;
     return room;
   }
@@ -101,7 +104,7 @@ export class Room {
       }
       case 'unseat': host(() => { if (lobby && this.seats[msg.seat - 1]) this.seats[msg.seat - 1] = null; this.dropBots(); }); break;
       case 'bots': host(() => { if (lobby) this.setBots(!!msg.on); }); break;
-      case 'wish': if (lobby) person.wish = Object.hasOwn(ROLES, msg.role) ? msg.role : null; break;
+      case 'wish': if (lobby) person.wish = Object.hasOwn(GAMES[this.kind].ROLES, msg.role) ? msg.role : null; break;
       case 'setup': host(() => { if (lobby) { this.setup(msg); this.dropBots(); } }); break;
       case 'start': host(() => { if (lobby && this.seats.every(Boolean)) this.start(); }); break;
       case 'next': host(() => { if (this.game && msg.step === this.game.stepId) this.game.next(); }); break;
@@ -116,20 +119,31 @@ export class Room {
     this.broadcast();
   }
 
-  setup({ size, board, sheriff, selfSave, nightSeconds }) {
-    if (SIZES.includes(size) && size !== this.size) {
-      // Keep everyone who still fits, and move the others to free seats.
-      const extra = this.seats.slice(size).filter(Boolean);
-      this.seats = Array.from({ length: size }, (_, i) => this.seats[i] || extra.shift() || null);
-      for (const t of extra) { const free = this.seats.indexOf(null); if (free >= 0) this.seats[free] = t; }
-      this.size = size;
-      this.board = BOARDS[size][0].id;
-      this.settings.sheriff = defaultSheriff(size);
+  setKind(kind) {
+    this.kind = kind;
+    this.settings = { ...GAMES[kind].defaults };
+    this.setSize(GAMES[kind].SIZES.reduce((best, n) => (Math.abs(n - this.seats.length) < Math.abs(best - this.seats.length) ? n : best)));
+  }
+
+  setSize(size) {
+    // Keep everyone who still fits, and move the others to free seats. People come before computer players.
+    const extra = this.seats.slice(size).filter(Boolean);
+    this.seats = Array.from({ length: size }, (_, i) => this.seats[i] || extra.shift() || null);
+    for (const t of extra.filter((x) => !this.isBot(x))) {
+      const free = this.seats.findIndex((x) => !x || this.isBot(x));
+      if (free >= 0) this.seats[free] = t;
     }
+    this.size = size;
+    this.board = GAMES[this.kind].BOARDS[size][0].id;
+    Object.assign(this.settings, GAMES[this.kind].bySize(size));
+  }
+
+  setup({ kind, size, board, ...changes }) {
+    if (Object.hasOwn(GAMES, kind) && kind !== this.kind) this.setKind(kind);
+    const { SIZES, BOARDS, allowed } = GAMES[this.kind];
+    if (SIZES.includes(size) && size !== this.size) this.setSize(size);
     if (BOARDS[this.size].some((b) => b.id === board)) this.board = board;
-    if (typeof sheriff === 'boolean') this.settings.sheriff = sheriff;
-    if (['first', 'never', 'always'].includes(selfSave)) this.settings.selfSave = selfSave;
-    if ([30, 45, 60, 90].includes(nightSeconds)) this.settings.nightSeconds = nightSeconds;
+    for (const [key, values] of Object.entries(allowed(this.size))) if (values.includes(changes[key])) this.settings[key] = changes[key];
   }
 
   // ---- computer players ----
@@ -158,6 +172,7 @@ export class Room {
   playBots() {
     const { game } = this;
     if (!game || this.botTimer || this.waiting || this.emptySince) return;
+    const { decide, TOGETHER } = ENGINES[this.kind].bots;
     const bots = this.botSeats();
     if (!bots.length) return;
     const people = game.players.map((p) => p.seat).filter((s) => !bots.includes(s));
@@ -185,8 +200,8 @@ export class Room {
 
   start() {
     this.gameSeats = [...this.seats];
-    this.game = new Game({
-      board: findBoard(this.board), settings: { ...this.settings },
+    this.game = new ENGINES[this.kind].Game({
+      board: findBoard(this.kind, this.board), settings: { ...this.settings },
       seats: this.gameSeats.map((t) => ({ name: this.people.get(t).name })),
       wishes: this.botSeats().length ? this.gameSeats.map((t) => this.people.get(t).wish) : [],
       ...this.gameHooks(),
@@ -210,7 +225,7 @@ export class Room {
   view(person) {
     const seats = this.game ? this.gameSeats : this.seats;
     return {
-      t: 'state', code: this.code, name: person.name,
+      t: 'state', kind: this.kind, code: this.code, name: person.name,
       isHost: person.token === this.host, seat: this.seatOf(person.token) || null,
       practice: this.botSeats().length > 0, wish: person.wish ?? null,
       size: this.size, board: this.board, settings: this.settings,
@@ -263,12 +278,12 @@ export class Rooms {
     this.closed = true;
   }
 
-  create() {
+  create(kind) {
     this.sweep();
     if (this.map.size >= MAX_ROOMS) return null;
     let code;
     do code = Array.from({ length: 4 }, () => LETTERS[randomInt(LETTERS.length)]).join(''); while (this.map.has(code));
-    const room = new Room(code, this.options);
+    const room = new Room(code, this.options, Object.hasOwn(GAMES, kind) ? kind : undefined);
     this.map.set(code, room);
     return room;
   }
