@@ -8,7 +8,7 @@ body.night { --bg: #0b0f14; --surface: #141b23; --ink: #b9c2c4; --soft: #7f8b91;
   --accent: #7d99a6; --on-accent: #0b0f14; --wolf: #d0705f; }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.45 system-ui, sans-serif; transition: background .8s; -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.45 system-ui, sans-serif; -webkit-text-size-adjust: 100%; }
 main { max-width: 30rem; margin: 0 auto; padding: calc(16px + env(safe-area-inset-top)) 16px calc(104px + env(safe-area-inset-bottom)); }
 h1, h2 { font-family: var(--serif); font-weight: 600; line-height: 1.15; margin: 0; text-wrap: balance; }
 h1 { font-size: 1.6rem; } h2 { font-size: 1.3rem; margin-top: 28px; }
@@ -86,4 +86,3 @@ body:not(.night) .prompt { background: var(--surface); border-radius: 14px; padd
 .reveal svg { width: 26px; height: 26px; display: block; } .reveal .num { font: 600 1.3rem var(--serif); }
 .reveal .who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .reveal .dead .num { text-decoration: line-through; }
 #net { position: fixed; inset: 0 0 auto; padding: calc(8px + env(safe-area-inset-top)) 16px 8px; text-align: center; background: var(--wolf); color: #fff; z-index: 3; }
-@media (prefers-reduced-motion: reduce) { body { transition: none; } }
