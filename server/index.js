@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
@@ -13,10 +14,14 @@ const js = 'text/javascript; charset=utf-8';
 const FILES = {
   '/app.js': file('../public/app.js', js),
   '/icons.js': file('../public/icons.js', js),
+  '/i18n.js': file('../public/i18n.js', js),
   '/werewolf.js': file('../public/werewolf.js', js),
   '/style.css': file('../public/style.css', 'text/css; charset=utf-8'),
   '/qrcode.js': { body: readFileSync(createRequire(import.meta.url).resolve('qrcode-generator')), type: js },
 };
+
+// Changes with every release, so an open page knows to reload after a deploy.
+const version = createHash('sha256').update(Buffer.concat([page, ...Object.values(FILES)].map((f) => f.body))).digest('hex').slice(0, 12);
 
 export const lanAddress = () => Object.values(networkInterfaces()).flat()
   .find((n) => n.family === 'IPv4' && !n.internal)?.address;
@@ -63,7 +68,7 @@ export async function startServer({ port = 3000, speed = 1, redisUrl } = {}) {
       person = target.join(msg.token, send);
       if (!person) return send(JSON.stringify({ t: 'error', error: 'full' }));
       room = target;
-      send(JSON.stringify({ t: 'joined', code: room.code, token: person.token, lan: lanAddress(), port }));
+      send(JSON.stringify({ t: 'joined', code: room.code, token: person.token, lan: lanAddress(), port, version }));
       room.broadcast();
       room.resumeFor(person);
     });

@@ -39,7 +39,7 @@ export class Room {
   }
 
   gameHooks() {
-    return { speed: this.options.speed, onChange: () => this.broadcast(), onSay: (text) => this.sendAll(() => ({ t: 'say', text })) };
+    return { speed: this.options.speed, onChange: () => this.broadcast(), onSay: (lines) => this.sendAll(() => ({ t: 'say', lines })) };
   }
 
   // After a restart the night waits until the host's phone, which is the judge's voice, is back.

@@ -2,7 +2,7 @@
 :root {
   --bg: #e9e4d4; --surface: #f6f3e9; --ink: #1d2a26; --soft: #55625b; --line: #c4c0ac;
   --accent: #1f5a4a; --on-accent: #f6f3e9; --wolf: #9c2f22; --sun: #e2a72e;
-  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Noto Serif", Georgia, serif;
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Noto Serif", Georgia, "Songti SC", "Noto Serif SC", serif;
 }
 body.night { --bg: #0b0f14; --surface: #141b23; --ink: #b9c2c4; --soft: #7f8b91; --line: #2a3540;
   --accent: #7d99a6; --on-accent: #0b0f14; --wolf: #d0705f; }
