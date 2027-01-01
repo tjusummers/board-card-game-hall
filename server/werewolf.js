@@ -393,7 +393,7 @@ export class Werewolf extends Judge {
     }
     if (this.pending.length) this.say('Last night, {seats} died.', { seats: this.pending.map((d) => d.seat) });
     else if (secret) this.say('It was a peaceful night. Nobody died.');
-    const words = this.pending.map((d) => d.seat).filter((s) => s !== p.seat);
+    const words = this.day === 1 ? this.pending.map((d) => d.seat).filter((s) => s !== p.seat) : [];
     this.pending = [];
     this.talk = null;
     p.revealed = true;

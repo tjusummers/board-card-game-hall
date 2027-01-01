@@ -376,6 +376,9 @@ test('a computer wolf follows a person who self-destructed in the election', () 
   for (let s = 1; s <= 12; s++) t.act(s, 'run', s >= 9 ? 1 : 0);
   assert.equal(decide(t.g, 2, [1], randomInt), null);
   t.act(1, 'selfDestruct');
-  t.g.next(); t.day();
+  t.g.next(); t.wolves(12); t.day();
   assert.deepEqual([2, 3, 5].map((s) => decide(t.g, s, [1], randomInt)?.[0]), ['selfDestruct', undefined, undefined]);
+  t.act(2, 'selfDestruct');
+  assert.equal(t.g.p(12).alive, false);
+  assert.ok(!t.g.queue.some((q) => q.type === 'words'), 'last words are for the first night only');
 });
