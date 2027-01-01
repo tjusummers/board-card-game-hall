@@ -9,6 +9,15 @@ export const TOGETHER = ['ready', 'run', 'vote'];
 export function decide(game, seat, people, rand) {
   const view = game.view(seat);
   const q = view.prompt;
+  // When a person self-destructed in the election, a computer wolf follows the next day,
+  // so the double rule can be tried out alone. It never throws the game away as the last wolf.
+  if (game.badgeHit && game.election && game.phase === 'talk' && people.some((s) => game.p(s).revealed && !game.p(s).alive)) {
+    const wolves = view.players.filter((p) => p.alive && (p.mate || p.seat === seat)).map((p) => p.seat);
+    const first = wolves.find((s) => !people.includes(s));
+    if (isWolf(view.me.role) && seat === first && wolves.length > 1) {
+      return ['selfDestruct', view.me.role === 'whiteWolfKing' ? view.players.find((p) => p.alive && !wolves.includes(p.seat)).seat : undefined];
+    }
+  }
   if (!q) return null;
   // randomInt refuses an empty range, so an empty list has to be caught here.
   const pick = (list) => (list.length ? list[rand(0, list.length)] : undefined);
@@ -35,7 +44,7 @@ export function decide(game, seat, people, rand) {
       if (q.canPoison && chance(20)) return ['poison', aim(q.targets, spare)];
       return ['witchPass'];
     case 'seer': return q.result ? ['checkSeen'] : ['check', pick(q.targets)];
-    case 'run': return ['run', chance(20) ? 1 : 0];
+    case 'run': return ['run', chance(35) ? 1 : 0];
     case 'direction': return ['direction', rand(0, 2)];
     case 'speak': return ['doneSpeaking'];
     case 'vote': return ['vote', q.mode === 'sheriff' ? pick(q.targets) : aim(q.targets, mates, spare)];

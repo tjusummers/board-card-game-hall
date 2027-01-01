@@ -45,7 +45,7 @@ export class Werewolf extends Judge {
   log(...lines) { this.history.push({ day: this.day, night: this.phase === 'night', text: lines }); }
 
   tick() {
-    if (this.phase === 'dawn') return this.badge === 'open' ? this.startSignup() : this.announceDeaths();
+    if (this.phase === 'dawn') return this.badge === 'open' ? this.startElection() : this.announceDeaths();
     if (this.phase !== 'night') return;
     const n = this.night;
     if (n.stage === 'closed') this.openStep(n.i + 1);
@@ -140,6 +140,16 @@ export class Werewolf extends Judge {
   }
 
   // ---- sheriff election ----
+  // After a first self-destruct the election goes on the next day, among the candidates still alive.
+  startElection() {
+    const e = this.election;
+    if (!e) return this.startSignup();
+    e.candidates = e.candidates.filter((s) => this.p(s).alive);
+    this.say('The sheriff election continues.');
+    if (e.candidates.length < 2) return this.settleElection();
+    this.startTalk('elect', [...e.candidates]);
+  }
+
   startSignup() {
     this.bump();
     this.phase = 'signup';
@@ -362,13 +372,27 @@ export class Werewolf extends Judge {
   selfDestruct(p, target) {
     this.then = 'dusk';
     const deaths = [...this.pending, { seat: p.seat, cause: 'self-destruct' }];
-    if (this.pending.length) this.say('Last night, {seats} died.', { seats: this.pending.map((d) => d.seat) });
     this.say('Number {n} is a werewolf and self-destructs.', { n: p.seat });
     if (target) {
       deaths.push({ seat: target, cause: 'whiteWolfKing' });
       this.say('Number {t} goes with them.', { t: target });
     }
-    if (this.election) { this.election = null; this.badge = 'lost'; this.say('The badge is lost.'); }
+    const secret = !!this.election; // last night's deaths have not been announced yet
+    if (this.election) {
+      // With the double rule, only the second self-destruct during the election destroys the badge.
+      if (this.settings.badgeLoss === 'double' && !this.badgeHit) {
+        this.badgeHit = true;
+        if (this.phase === 'signup') this.election = null; // sign up again tomorrow
+        this.say('The sheriff election continues tomorrow.');
+      } else {
+        this.election = null;
+        this.badge = 'lost';
+        this.say('The badge is lost.');
+        this.log(['The badge is lost.']);
+      }
+    }
+    if (this.pending.length) this.say('Last night, {seats} died.', { seats: this.pending.map((d) => d.seat) });
+    else if (secret) this.say('It was a peaceful night. Nobody died.');
     const words = this.pending.map((d) => d.seat).filter((s) => s !== p.seat);
     this.pending = [];
     this.talk = null;
@@ -537,7 +561,8 @@ export class Werewolf extends Judge {
     if (kill !== seat) return true;
     return this.settings.selfSave === 'always' || (this.settings.selfSave === 'first' && this.day === 1);
   }
-  canSelfDestruct(p) { return this.phase === 'talk' && p.alive && isWolf(p.role); }
+  // Any werewolf, at any time by day before the votes, whether or not it is their turn to speak.
+  canSelfDestruct(p) { return ['signup', 'direction', 'talk'].includes(this.phase) && p.alive && isWolf(p.role); }
   canDuel(p) {
     return this.phase === 'talk' && ['day', 'pk'].includes(this.talk.mode) && p.alive && p.role === 'knight' && !this.duelUsed;
   }

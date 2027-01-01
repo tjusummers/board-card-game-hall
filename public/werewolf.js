@@ -54,7 +54,8 @@ export const SIZES = Object.keys(BOARDS).map(Number);
 export const isWolf = (role) => ROLES[role].team === 'wolf';
 
 // The rules a host can change, and what they start as.
-export const allowed = () => ({ sheriff: [true, false], selfSave: ['first', 'never', 'always'], nightSeconds: [30, 45, 60, 90] });
-export const defaults = { sheriff: false, selfSave: 'first', nightSeconds: 45 };
+export const allowed = () => ({ sheriff: [true, false], selfSave: ['first', 'never', 'always'],
+  badgeLoss: ['double', 'single'], nightSeconds: [30, 45, 60, 90] });
+export const defaults = { sheriff: false, selfSave: 'first', badgeLoss: 'single', nightSeconds: 45 };
 // What changing the number of players sets again.
-export const bySize = (size) => ({ sheriff: size >= 11 });
+export const bySize = (size) => ({ sheriff: size >= 11, badgeLoss: size >= 12 ? 'double' : 'single' });
