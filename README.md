@@ -65,7 +65,8 @@ Werewolf:
 - The guard and the antidote on the same player cancel out, and that player dies.
 - The witch uses at most one potion a night. She can save herself on the first night only (the host can change this).
 - The Hunter and Wolf King cannot shoot if poisoned. The Wolf King cannot shoot after a self-destruct.
-- The sheriff is on by default for 11 and 12 players. The sheriff's vote counts as 1.5. A self-destruct during the election loses the badge for the whole game.
+- The sheriff is on by default for 11 and 12 players. The sheriff's vote counts as 1.5. Any werewolf can self-destruct during sign-up, speeches and tie speeches, but not during a vote. Night falls at once.
+- Self-destructs during the election can destroy the badge. With 12 players it takes two: after the first, the remaining candidates continue the next day. With fewer players one is enough. The host can change this.
 - A tied vote goes to a second round between the tied players. A second tie means nobody leaves.
 - Last words are for players who die on the first night or are voted out.
 

@@ -17,12 +17,12 @@ function clock() {
 }
 
 // roles: list by seat, so tests can place roles exactly.
-function make(boardId, { roles, sheriff = false, selfSave = 'first', rand } = {}) {
+function make(boardId, { roles, sheriff = false, selfSave = 'first', badgeLoss = 'single', rand } = {}) {
   const board = findBoard(boardId);
   const size = Object.values(board.roles).reduce((a, b) => a + b);
   const timers = clock();
   const said = [];
-  const g = new Game({ board, settings: { sheriff, selfSave, nightSeconds: 45 }, timers, onSay: (lines) => said.push(writeAll('en', lines)),
+  const g = new Game({ board, settings: { sheriff, selfSave, badgeLoss, nightSeconds: 45 }, timers, onSay: (lines) => said.push(writeAll('en', lines)),
     rand: rand || ((a, b) => a + Math.floor(Math.random() * (b - a))),
     seats: Array.from({ length: size }, (_, i) => ({ name: `P${i + 1}` })) });
   if (roles) roles.forEach((r, i) => { g.players[i].role = r; });
@@ -252,7 +252,7 @@ test('random games on every board always finish', () => {
   };
   const wins = { wolf: 0, good: 0 };
   for (const b of Object.values(BOARDS).flat()) for (let k = 0; k < 80; k++) {
-    const t = make(b.id, { sheriff: k % 2 === 0, selfSave: pick(['first', 'never', 'always']) });
+    const t = make(b.id, { sheriff: k % 2 === 0, badgeLoss: pick(['double', 'single']), selfSave: pick(['first', 'never', 'always']) });
     let moves = 0;
     while (t.g.phase !== 'over') {
       assert.ok(++moves < 5000, `${b.id} stuck in ${t.g.phase}`);
@@ -332,4 +332,53 @@ test('a computer player still votes when everyone left to choose is someone it w
   const [type, target] = decide(t.g, 1, [7], randomInt);
   assert.equal(type, 'vote');
   assert.ok([2, 7].includes(target));
+});
+
+test('double rule: the election goes on the next day and a second self-destruct destroys the badge', () => {
+  const t = make('12-idiot', { roles: IDIOT12, sheriff: true, badgeLoss: 'double' });
+  const sheriffDay = () => { t.g.next(); t.day(); };
+  t.g.next(); t.wolves(9); t.day();
+  for (let s = 1; s <= 12; s++) t.act(s, 'run', [1, 2, 9, 10, 11].includes(s) ? 1 : 0);
+  assert.ok(t.act(1, 'selfDestruct'));
+  assert.equal(t.g.badge, 'open');
+  while (t.g.phase !== 'dusk') t.g.next();
+  sheriffDay();
+  // Number 1 self-destructed and number 9 died, so three candidates are left and nobody signs up again.
+  assert.equal(t.g.phase, 'talk');
+  assert.deepEqual([...t.g.talk.order].sort((a, b) => a - b), [2, 10, 11]);
+  const again = Game.restore(JSON.parse(JSON.stringify(t.g.save())), { timers: clock(), onChange() {}, onSay() {} });
+  again.act(3, { type: 'selfDestruct', step: again.stepId });
+  assert.equal(again.badge, 'lost');
+  assert.equal(again.phase, 'dusk');
+  // Without a second self-destruct, only those who never ran vote.
+  t.toVote();
+  assert.ok(t.g.vote.voters.every((s) => ![1, 2, 9, 10, 11].includes(s)));
+  t.vote(10);
+  assert.equal(t.g.sheriff, 10);
+});
+
+test('self-destruct is possible during sign-up, but never during a vote or for the good side', () => {
+  let t = make('12-idiot', { roles: IDIOT12, sheriff: true, badgeLoss: 'double' });
+  t.g.next(); t.day();
+  assert.equal(t.act(5, 'selfDestruct'), false);
+  assert.ok(t.act(1, 'selfDestruct'));
+  assert.equal(t.g.phase, 'dusk');
+  t.g.next(); t.day();
+  assert.equal(t.g.phase, 'signup', 'nobody had signed up yet, so sign-up starts again');
+  t = make('9-hunter', { roles: HUNTER9 });
+  t.g.next(); t.day(); t.toVote();
+  assert.equal(t.act(1, 'selfDestruct'), false);
+});
+
+test('a computer wolf follows a person who self-destructed in the election', () => {
+  const t = make('12-idiot', { roles: IDIOT12, sheriff: true, badgeLoss: 'double' });
+  t.g.next(); t.day();
+  for (let s = 1; s <= 12; s++) t.act(s, 'run', s >= 9 ? 1 : 0);
+  assert.equal(decide(t.g, 2, [1], randomInt), null);
+  t.act(1, 'selfDestruct');
+  t.g.next(); t.wolves(12); t.day();
+  assert.deepEqual([2, 3, 5].map((s) => decide(t.g, s, [1], randomInt)?.[0]), ['selfDestruct', undefined, undefined]);
+  t.act(2, 'selfDestruct');
+  assert.equal(t.g.p(12).alive, false);
+  assert.ok(!t.g.queue.some((q) => q.type === 'words'), 'last words are for the first night only');
 });

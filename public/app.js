@@ -136,7 +136,9 @@ function render() {
     if (state.game) state.game.players[i].name = p.name;
   });
   const step = state?.game ? state.game.step : 'lobby';
-  if (ui.step !== step) ui = { step, pick: null, card: false, power: false };
+  // Someone choosing a daytime power keeps their place when the next speaker starts.
+  const power = ['selfDestruct', 'duel'].includes(ui.power) && state?.game?.me?.powers?.[ui.power];
+  if (ui.step !== step) ui = power ? { ...ui, step } : { step, pick: null, card: false, power: false };
   const night = state?.game?.phase === 'night';
   document.body.className = night ? 'night' : '';
   document.querySelector('meta[name=theme-color]').content = night ? '#0b0f14' : '#e9e4d4';
@@ -258,7 +260,8 @@ function wishRow(b) {
 }
 
 const SELF_SAVE = { first: 'The witch can save herself on the first night only.', never: 'The witch can never save herself.', always: 'The witch can save herself on any night.' };
-const werewolfRules = (o) => [[o.sheriff ? 'With sheriff.' : 'No sheriff.'], [SELF_SAVE[o.selfSave]], ['Up to {n} seconds for each night action.', { n: o.nightSeconds }]];
+const BADGE_LOSS = { double: 'Two self-destructs during the election destroy the badge.', single: 'One self-destruct during the election destroys the badge.' };
+const werewolfRules = (o) => [[o.sheriff ? 'With sheriff.' : 'No sheriff.'], ...(o.sheriff ? [[BADGE_LOSS[o.badgeLoss ?? 'single']]] : []), [SELF_SAVE[o.selfSave]], ['Up to {n} seconds for each night action.', { n: o.nightSeconds }]];
 const rulesLine = (s) => writeAll(lang, s.kind === 'avalon' ? avalon.rules(s) : werewolfRules(s.settings));
 const roleRow = (b) => h('ul', { class: 'roles' }, Object.entries(b.roles).map(([r, n]) => {
   const role = GAMES[state.kind].ROLES[r];
@@ -281,6 +284,7 @@ function hostSetup() {
       s.kind === 'avalon' && allowed(s.size).lady.length > 1 && choice(t('Lady of the Lake'), [[true, t('Yes')], [false, t('No')]], o.lady, 'lady'),
       s.kind === 'werewolf' && h('details', { open: setupOpen, ontoggle: (e) => { setupOpen = e.target.open; } }, h('summary', null, t('More rules')),
         choice(t('Sheriff'), [[true, t('Yes')], [false, t('No')]], o.sheriff, 'sheriff'),
+        o.sheriff && choice(t('Self-destructs that destroy the badge'), [['double', t('Two')], ['single', t('One')]], o.badgeLoss ?? 'single', 'badgeLoss'),
         choice(t('Witch can save herself'), [['first', t('First night')], ['always', t('Any night')], ['never', t('Never')]], o.selfSave, 'selfSave'),
         choice(t('Seconds for each night action'), [30, 45, 60, 90].map((n) => [n, n]), o.nightSeconds, 'nightSeconds')),
       voiceRow()),
@@ -361,7 +365,8 @@ function cardFace(role) {
 
 function myCard(me) {
   const g = state.game;
-  if (!ui.card) return button(t('Look at my card'), () => set({ card: true }), 'cardback');
+  // Everyone sees the same words, so the button gives nothing away.
+  if (!ui.card) return button(['signup', 'direction', 'talk'].includes(g.phase) ? t('Look at my card or use a power') : t('Look at my card'), () => set({ card: true }), 'cardback');
   const mates = g.players.filter((p) => p.mate);
   const power = me.powers.selfDestruct ? 'selfDestruct' : me.powers.duel ? 'duel' : null;
   return h('section', { class: 'mine-panel' }, cardFace(me.role),

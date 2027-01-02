@@ -184,11 +184,11 @@ test('the host picks the game, and can change it while friends keep their seats'
   await host.until((p) => p.state.settings.lady && p.state.size === 10);
   host.send({ t: 'setup', kind: 'werewolf', size: 12, nightSeconds: 90 });
   await friend.until((p) => p.state.kind === 'werewolf' && p.state.size === 12);
-  assert.deepEqual(friend.state.settings, { sheriff: true, selfSave: 'first', nightSeconds: 90 });
+  assert.deepEqual(friend.state.settings, { sheriff: true, selfSave: 'first', badgeLoss: 'double', nightSeconds: 90 });
   assert.equal(friend.state.seat, 4);
   host.send({ t: 'setup', size: 9 });
   await host.until((p) => p.state.size === 9);
-  assert.deepEqual(host.state.settings, { sheriff: false, selfSave: 'first', nightSeconds: 90 });
+  assert.deepEqual(host.state.settings, { sheriff: false, selfSave: 'first', badgeLoss: 'single', nightSeconds: 90 });
   const odd = await phone(server.port, { t: 'create', kind: 'constructor' }).until((p) => p.state);
   assert.equal(odd.state.kind, 'werewolf');
 });
